@@ -55,3 +55,29 @@ run_hook() {
         [ "$status" -eq 0 ]
     done
 }
+
+@test "a branch that only ends in the letters of main or develop passes" {
+    for hook in .githooks/pre-commit _core/.githooks/pre-commit; do
+        for branch in feature/domain feature/redevelop domain; do
+            stand_on "${branch}" on
+            run_hook "${hook}"
+            [ "$status" -eq 0 ]
+        done
+    done
+}
+
+@test "a branch whose last part is main or develop is refused" {
+    for branch in feature/main release/develop develop; do
+        # a ref named develop and one under develop/ cannot both exist, so each branch gets a fresh repository
+        rm -rf "${BATS_TEST_TMPDIR}/one"
+        mkdir "${BATS_TEST_TMPDIR}/one"
+        cd "${BATS_TEST_TMPDIR}/one"
+        git init -q .
+        TIP="$(git commit-tree "$(git write-tree)" -m fixture)"
+        stand_on "${branch}" on
+        for hook in .githooks/pre-commit _core/.githooks/pre-commit; do
+            run_hook "${hook}"
+            [ "$status" -eq 1 ]
+        done
+    done
+}
