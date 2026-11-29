@@ -13,8 +13,10 @@ mk_derived_repo() {
     cp "${TEMPLATE_ROOT}/_core/.tooling/local-ci/setup-lib.sh" \
        "${TEMPLATE_ROOT}/_core/.tooling/local-ci/version-bump.sh" \
        "${TEMPLATE_ROOT}/_core/.tooling/local-ci/docs-check.sh" \
+       "${TEMPLATE_ROOT}/_core/.tooling/local-ci/docs-check-ignore.base.txt" \
+       "${TEMPLATE_ROOT}/_core/.tooling/local-ci/clean.sh" \
        "${dir}/.tooling/local-ci/"
-    touch "${dir}/.tooling/local-ci/docs-check-ignore.txt"
+    mkdir -p "${dir}/.tooling/repo"
     cd "${dir}" || return 1
     git init -q .
     git config user.email "fixture@example.com"
@@ -26,7 +28,7 @@ mk_derived_repo() {
 # write_bump_targets <version> — minimal bump-targets.yaml with one target.
 write_bump_targets() {
     local version="$1"
-    cat > .tooling/bump-targets.yaml <<EOF
+    cat > .tooling/repo/bump-targets.yaml <<EOF
 current_version: "${version}"
 
 targets:
@@ -40,3 +42,43 @@ EOF
 
 run_version_bump() { run env LEVEL="${1:-patch}" DRY_RUN="${2:-0}" bash .tooling/local-ci/version-bump.sh; }
 run_docs_check()   { run bash .tooling/local-ci/docs-check.sh; }
+
+# --- repositories of the sync and drift tests ----------------------------------------
+# Their commits are made with git's plumbing, which runs no hook; a test runs the hook itself.
+
+export_identity() {
+    export GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.com
+    export GIT_COMMITTER_NAME=fixture GIT_COMMITTER_EMAIL=fixture@example.com
+}
+
+# commit_all <message> — stage everything of the current repository and commit it.
+commit_all() {
+    local parent=()
+    git add -A
+    if git rev-parse --quiet --verify HEAD >/dev/null; then parent=(-p HEAD); fi
+    git update-ref HEAD "$(git commit-tree "$(git write-tree)" ${parent[@]+"${parent[@]}"} -m "$1")"
+}
+
+# copy_template <dir> [<path>] — the files git would carry of this checkout (or of <path> in it) into <dir>.
+copy_template() {
+    mkdir -p "$1"
+    (cd "${TEMPLATE_ROOT}" && git ls-files -co --exclude-standard -z -- "${2:-.}" \
+        | while IFS= read -r -d '' file; do if [ -f "${file}" ]; then printf '%s\0' "${file}"; fi; done \
+        | xargs -0 tar -cf -) | tar -xf - -C "$1"
+}
+
+# mk_template_clone <dir> — a clone of the template as the sync reads it: `_core/` with one commit.
+mk_template_clone() {
+    copy_template "$1" _core
+    (cd "$1" && git init -q -b develop . && commit_all "template")
+}
+
+# mk_target <dir> — a repository about to take the template: its own Taskfile, on a feature branch.
+mk_target() {
+    mkdir -p "$1"
+    cp "${TEMPLATE_ROOT}/_core/Taskfile.yml" "$1/Taskfile.yml"
+    git -C "$1" init -q -b feature/work .
+}
+
+# sync_into <template clone> <repository>
+sync_into() { run python3 "$1/_core/.tooling/template/sync.py" --into "$2"; }

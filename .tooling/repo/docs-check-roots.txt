@@ -1,0 +1,2 @@
+# The root's documents shared with `_core/` (CONTRIBUTING.md) are written for the derived layout.
+_core

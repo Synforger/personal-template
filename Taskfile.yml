@@ -1,9 +1,9 @@
 # =============================================================================
 # personal-template / root Taskfile (= template state)
 # =============================================================================
-# At template state only `task init` is exposed. After init the real Taskfile
-# from `_core/Taskfile.yml` lands here and the full `task --list` becomes
-# available (= setup / lint / test / build / docs:check etc.).
+# At template state: `task init` promotes `_core/` (after which the real
+# Taskfile from `_core/Taskfile.yml` lands here, with .tooling/Taskfile.yml's
+# common tasks), and `task ci` is the template's own gate suite.
 # =============================================================================
 
 version: '3'
@@ -19,19 +19,19 @@ tasks:
     cmds:
       - python3 _core/scripts/init.py
 
-  install:core:
-    desc: Install _core machinery into another existing repo (= TARGET=/path, optional DRY_RUN=1)
-    vars:
-      TARGET: '{{.TARGET}}'
-      DRY_RUN: '{{.DRY_RUN | default "0"}}'
+  ci:
+    desc: The template's own gates (shipped list + docs check + contract table + bats suite) — same entry point locally and in CI
     cmds:
-      - TARGET={{.TARGET}} DRY_RUN={{.DRY_RUN}} bash _core/scripts/install-core.sh
-
+      - python3 .tooling/local-ci/check_paths_list.py
+      - bash _core/.tooling/local-ci/docs-check.sh
+      - python3 _core/.tooling/local-ci/check_test_contracts.py --root .
+      - task: test:template
 
   test:template:
     desc: Run the template's own bats suite, each test under a time limit, naming the slowest 10 (brew install bats-core)
     cmds:
-      - python3 .tooling/local-ci/run_bats.py tests/
+      # The slowest test (a sync into a throwaway repository) takes about 2 seconds on a busy developer's Mac; three times that.
+      - python3 _core/.tooling/runners/run_bats.py --limit 6 tests/
 
   bootstrap:machine:
     desc: Arm this machine (delegates to the guard-dispatcher checkout)

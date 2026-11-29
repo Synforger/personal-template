@@ -1,0 +1,2 @@
+# The template's own contract table (the shipped check, run with `--root .`).
+tests/contracts.txt | . | tests/**/*.bats

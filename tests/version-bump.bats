@@ -9,7 +9,7 @@ setup() { mk_derived_repo; }
     write_bump_targets "1.2.3"
     run_version_bump patch
     [ "$status" -eq 0 ]
-    grep -q '"1.2.4"' .tooling/bump-targets.yaml
+    grep -q '"1.2.4"' .tooling/repo/bump-targets.yaml
     grep -q 'version=1.2.4' VERSION.txt
 }
 
@@ -17,21 +17,21 @@ setup() { mk_derived_repo; }
     write_bump_targets "1.2.3"
     run_version_bump minor
     [ "$status" -eq 0 ]
-    grep -q '"1.3.0"' .tooling/bump-targets.yaml
+    grep -q '"1.3.0"' .tooling/repo/bump-targets.yaml
 }
 
 @test "major bump zeroes minor and patch" {
     write_bump_targets "1.2.3"
     run_version_bump major
     [ "$status" -eq 0 ]
-    grep -q '"2.0.0"' .tooling/bump-targets.yaml
+    grep -q '"2.0.0"' .tooling/repo/bump-targets.yaml
 }
 
 @test "DRY_RUN leaves everything untouched" {
     write_bump_targets "1.2.3"
     run_version_bump patch 1
     [ "$status" -eq 0 ]
-    grep -q '"1.2.3"' .tooling/bump-targets.yaml
+    grep -q '"1.2.3"' .tooling/repo/bump-targets.yaml
     grep -q 'version=1.2.3' VERSION.txt
 }
 
@@ -57,10 +57,10 @@ setup() { mk_derived_repo; }
 
 @test "bump accepts an unquoted current_version (init.py reset form)" {
     write_bump_targets "1.2.3"
-    sed -i.bak 's/^current_version: "1.2.3"$/current_version: 1.2.3/' .tooling/bump-targets.yaml
+    sed -i.bak 's/^current_version: "1.2.3"$/current_version: 1.2.3/' .tooling/repo/bump-targets.yaml
     run_version_bump patch
     [ "$status" -eq 0 ]
-    grep -q "^current_version: 1.2.4$" .tooling/bump-targets.yaml
+    grep -q "^current_version: 1.2.4$" .tooling/repo/bump-targets.yaml
     grep -q 'version=1.2.4' VERSION.txt
 }
 
@@ -70,7 +70,7 @@ setup() { mk_derived_repo; }
     # while the version parse still reads 1.2.3 from the mangled line
     python3 - <<'PYEOF'
 from pathlib import Path
-p = Path(".tooling/bump-targets.yaml")
+p = Path(".tooling/repo/bump-targets.yaml")
 t = p.read_text().replace('current_version: "1.2.3"', 'current_version: "1.2.3" # trailing')
 p.write_text(t)
 PYEOF
@@ -84,7 +84,7 @@ PYEOF
 
 @test "an unknown top-level key is named, not ignored" {
     write_bump_targets "1.2.3"
-    printf 'bogus_key: 1\n' >> .tooling/bump-targets.yaml
+    printf 'bogus_key: 1\n' >> .tooling/repo/bump-targets.yaml
     run_version_bump patch
     [ "$status" -ne 0 ]
     [[ "$output" == *"unexpected top-level line"* ]]
@@ -92,7 +92,7 @@ PYEOF
 
 @test "an unknown key inside a target is named, not ignored" {
     write_bump_targets "1.2.3"
-    printf '  - nonsense: 1\n' >> .tooling/bump-targets.yaml
+    printf '  - nonsense: 1\n' >> .tooling/repo/bump-targets.yaml
     run_version_bump patch
     [ "$status" -ne 0 ]
     [[ "$output" == *"unexpected line"* ]]
@@ -100,7 +100,7 @@ PYEOF
 
 @test "a search with no replace is refused" {
     write_bump_targets "1.2.3"
-    printf '      - search: %s\n' "'x'" >> .tooling/bump-targets.yaml
+    printf '      - search: %s\n' "'x'" >> .tooling/repo/bump-targets.yaml
     run_version_bump patch
     [ "$status" -ne 0 ]
     [[ "$output" == *"has no replace"* ]]
