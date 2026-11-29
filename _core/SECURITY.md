@@ -63,9 +63,9 @@ shapes:
 
 ## Audit log
 
-The maintainer runs `task audit` (= `pip-audit` + `npm audit` +
-`cargo audit` + `gitleaks` + `anon-scan` aggregated) at least every
-6 months. Findings + resolutions are tracked here:
+The maintainer runs `task audit` (= `anon-scan` + `gitleaks` full
+history + `pip-audit` + `pnpm audit` / `npm audit` aggregated) at least
+every 6 months. Findings + resolutions are tracked here:
 
 | date | findings | resolution |
 |---|---|---|
