@@ -14,12 +14,14 @@
 | **匿名性ガード** | [guard-dispatcher](https://github.com/Synforger/guard-dispatcher) (= マシン全体の hooks 関所) が commit / push / PR 境界で個人名 / 業務識別子の混入を機械検出。 本 template は repo 固有 hook (= branch guard + gitleaks) だけを持つ |
 | **secret ガード** | pre-commit hook に gitleaks 同梱、 API key / password / private key の流入を機械検出 |
 | **docs 鮮度ガード** | md 内の path 参照 / `task` 名 / tree 図 / git conflict marker (4 軸) が実態と一致するか機械検証 |
-| **toolchain 真値一元化** | `.tooling/versions.yaml` 1 file で host floor を集約、 `task doctor` で MISSING / TOO OLD / OK を診断、 `task lint:versions` で下流 config drift を検知 |
-| **集約 security audit** | `task audit` で anon-scan + gitleaks 全履歴 + pip-audit + npm audit + cargo audit を 1 発実行、 不在 tool は skip |
+| **型の取り込み** | `task template:sync` で型の最新の file を取り込み、 手の書き換えは commit の hook と `task ci` が断る (`task lint:template`) |
+| **約束の表** | `task lint:test-contracts` で、 全部のテストの file が repo の宣言した表の約束に結ばれているかを検査 |
+| **toolchain 真値一元化** | `.tooling/repo/versions.yaml` 1 file で host floor を集約、 `task doctor` で MISSING / TOO OLD / OK を診断、 `task lint:versions` で下流 config drift を検知 |
+| **集約 security audit** | `task audit` で anon-scan + gitleaks 全履歴 + Python / Node の依存の監査 (lock の file で uv / pip、 pnpm / npm を選ぶ) を 1 発実行、 不在 tool は skip |
 | **per-layer clean** | `task clean LAYER=<layer>` で言語別 build artefact + cache を選択削除 (= python/node/rust/swift/kotlin/cs/docs/all) |
 | **release driver** | `task release:cut LEVEL=patch\|minor\|major` で version bump + commit + tag + push を 1 発、 DRY_RUN=1 で plan 確認 |
 | **公開 OSS 必須要件** | `SECURITY.md` / `ROADMAP.md` / `THIRD_PARTY_NOTICES.md` template 同梱、 後者は `task gen-notices` で自動生成 |
-| **branch protection** | gh CLI で main 保護を 1 発設定 |
+| **branch protection** | gh CLI で main / develop の保護を 1 発設定 |
 | **対話 personalization** | パッケージ名 / GitHub URL / バージョン等の placeholder を対話的に置換 |
 
 派生プロジェクトは上記機構が全部入った状態でスタートできる。 派生実例 = [claude-code-statusline](https://github.com/Synforger/claude-code-statusline) 。
@@ -58,31 +60,35 @@ task setup
 
 ```
 personal-template/
-├── README.md                     # このファイル (= template 状態の入口)
-├── Taskfile.yml                  # init / install:core (= 派生時に _core/Taskfile.yml で上書き)
+├── README.md / README.ja.md      # template 状態の入口 (英 / 日)
+├── Taskfile.yml                  # init / ci / test:template (= 派生時に _core/Taskfile.yml で上書き)
 ├── _core/                        # 言語非依存の共通機構 (全派生で root に昇格)
-│   ├── _README.md
-│   ├── .gitignore / .vscode/
-│   ├── Taskfile.yml              # core task 定義 (= 派生後 root Taskfile.yml になる)
-│   ├── .githooks/pre-commit      # repo-local hook (= branch guard + gitleaks、 anon baseline は
+│   ├── Taskfile.yml              # 派生の Taskfile の雛形 (stub と ci:repo)
+│   ├── .githooks/pre-commit      # branch guard + gitleaks + ずれの検査 + repo の hook (anon baseline は
 │   │                             #   guard-dispatcher が AND 実行)
-│   ├── .github/
-│   │   ├── ISSUE_TEMPLATE/
-│   │   └── workflows/version-bump.yml
-│   ├── .tooling/local-ci/        # docs-check / doctor / audit / clean / lint-versions /
-│   │                             #   version-bump / release-cut / setup-lib (= anon 系 scanner
-│   │                             #   は guard-dispatcher 所管)
+│   ├── .github/                  # ISSUE_TEMPLATE/ + workflows/ci.yml + actions/setup/
+│   ├── .tooling/                 # Taskfile.yml (共通の task) / template / local-ci / runners /
+│   │                             #   github / generate / repo (repo の宣言)
 │   ├── docs/                     # 利用者/contributor 2 層構造 placeholder
-│   ├── scripts/                  # init.py / install-core.sh /
-│   │                             #   post-init-github-settings.sh / setup-branch-protection.sh /
-│   │                             #   gen-third-party-notices.py
+│   ├── scripts/init.py           # task init の本体
 │   ├── personalize.py
 │   └── setup-requirements.txt
+```
+
+## 型の物と repo の物
+
+[`_core/.tooling/template/paths.base.txt`](_core/.tooling/template/paths.base.txt) の印の無い file は型の物で、 派生では書き換えず `task template:sync` で更新を受け取る。 それ以外は repo の物。 repo だけの段は 4 つの口 (`Taskfile.yml` の `ci:repo`・`.githooks/pre-commit.repo`・`.tooling/repo/`・`.github/actions/setup/action.yml`) に書く。 型の file を自分の物にする時は `.tooling/repo/template-paths.txt` に理由つきで書く。
+
+取り込みの口が無かった頃の repo は、 型の clone から初回を打つ:
+
+```sh
+python3 <clone>/_core/.tooling/template/sync.py --into <repo>
+```
 
 
 ## 言語 scaffolding は同梱しない
 
-本テンプレは言語非依存の品質機構だけを配る。 `task setup / lint / test:unit / test:integration / build / run` は stub として置かれ、 派生後に自分の stack の実 command で埋める (= 別 file にしたい場合は `Taskfile.local.yml` が include される)。 全派生 repo が同じ動詞に応答する統一だけを規約として持つ。
+本テンプレは言語非依存の品質機構だけを配る。 `task setup / lint / test:unit / test:integration / build / run` は stub として置かれ、 派生後に自分の stack の実 command で埋める。 全派生 repo が同じ動詞に応答する統一だけを規約として持つ。
 
 
 ## 設計思想
@@ -98,7 +104,8 @@ personal-template/
 
 ```sh
 brew install bats-core   # 初回のみ
-task test:template       # or: python3 .tooling/local-ci/run_bats.py tests/
+task ci                  # 配る一覧・docs の検査・約束の表・bats
+task test:template       # bats だけ
 ```
 
 ## License

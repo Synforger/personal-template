@@ -3,8 +3,8 @@
 This file enumerates every OSS dependency `{{repo_full_name}}` ships
 against (= direct + transitive) along with each license. It is
 **auto-generated** by `task gen-notices` (= calls
-`_core/scripts/gen-third-party-notices.py` which wraps `pip-licenses`
-for Python and `license-checker-rseidelsohn` for Node). Do not edit
+`_core/.tooling/generate/gen_third_party_notices.py`; the lock files
+choose the tool for Python and Node). Do not edit
 this file by hand; re-run `task gen-notices` and commit the diff.
 
 ## Why it ships in the repo
