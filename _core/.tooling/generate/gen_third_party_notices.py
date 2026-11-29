@@ -1,20 +1,14 @@
 #!/usr/bin/env python3
-"""
-gen-third-party-notices.py
-==========================
+"""Write `THIRD_PARTY_NOTICES.md` from the dependency tree. Run by `task gen-notices`.
 
-Generate `THIRD_PARTY_NOTICES.md` from the currently-installed dependency
-tree. Walks the project's active language toolchains and merges per-language
-results into one alphabetical table.
+The lock files at the repository root and in `frontend/` choose the tool of each language:
 
-Supported languages (= the script auto-skips a section if the toolchain or
-the corresponding manifest is absent):
+- `uv.lock`         pip-licenses inside uv's environment
+- `pnpm-lock.yaml`  `pnpm licenses list` (production dependencies)
 
-- Python  via `pip-licenses` (= reads the active env's installed packages)
-- Node    via `license-checker-rseidelsohn` (= reads `frontend/` or repo root)
-
-This script is intentionally idempotent: running it twice in succession on
-an unchanged env produces an identical file (`git diff` empty).
+Without a lock, Python reads the active environment's installed packages (pip-licenses) and Node reads
+`license-checker-rseidelsohn` where a `package.json` is. A tool a lock names that is missing or fails stops
+the run, and nothing is written. Running it twice on an unchanged environment gives an identical file.
 """
 
 from __future__ import annotations
@@ -23,11 +17,16 @@ import json
 import shutil
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = REPO_ROOT / "THIRD_PARTY_NOTICES.md"
+LOCK_FOLDERS = (REPO_ROOT, REPO_ROOT / "frontend")
+
+
+class CollectionError(Exception):
+    """A tool that a lock file names could not list the dependencies."""
 
 
 def have(name: str) -> bool:
@@ -48,8 +47,60 @@ def run(cmd: list[str], cwd: Path | None = None) -> str:
         return ""
 
 
+def locked_folders(lock_name: str) -> list[Path]:
+    """The folders that hold the lock file."""
+    return [folder for folder in LOCK_FOLDERS if (folder / lock_name).is_file()]
+
+
+def run_locked(cmd: list[str], cwd: Path) -> str:
+    """The output of a command a lock file chose; raise `CollectionError` when it cannot run or fails."""
+    try:
+        return subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, text=True).stdout
+    except FileNotFoundError as error:
+        raise CollectionError(f"{cmd[0]} is not installed, and a lock file in {cwd} needs it") from error
+    except subprocess.CalledProcessError as error:
+        raise CollectionError(f"{' '.join(cmd)} failed in {cwd}:\n{error.stderr}") from error
+
+
+def pip_licenses_rows(raw: str) -> list[dict[str, str]]:
+    """The rows of pip-licenses' JSON output."""
+    return [
+        {
+            "package": entry.get("Name", ""),
+            "version": entry.get("Version", ""),
+            "license": entry.get("License", ""),
+            "source": entry.get("URL", ""),
+            "lang": "python",
+        }
+        for entry in json.loads(raw)
+        if entry.get("Name")
+    ]
+
+
+def pnpm_rows(raw: str) -> list[dict[str, str]]:
+    """The rows of `pnpm licenses list --json`: packages grouped under their license."""
+    if not raw.lstrip().startswith("{"):
+        return []  # pnpm answers with a sentence when there is no production dependency
+    return [
+        {
+            "package": entry.get("name", ""),
+            "version": version,
+            "license": license_name,
+            "source": entry.get("homepage", ""),
+            "lang": "node",
+        }
+        for license_name, entries in json.loads(raw).items()
+        for entry in entries
+        for version in entry.get("versions") or [entry.get("version", "")]
+    ]
+
+
 def python_deps() -> list[dict[str, str]]:
     """Collect Python deps via pip-licenses (= JSON output)."""
+    uv_folders = locked_folders("uv.lock")
+    if uv_folders:
+        command = ["uv", "run", "--with", "pip-licenses", "pip-licenses", "--format", "json", "--with-urls"]
+        return [row for folder in uv_folders for row in pip_licenses_rows(run_locked(command, folder))]
     if not have("pip-licenses"):
         if have("pip"):
             print("info: installing pip-licenses into the active env", file=sys.stderr)
@@ -63,24 +114,17 @@ def python_deps() -> list[dict[str, str]]:
     if not raw:
         return []
     try:
-        data = json.loads(raw)
+        return pip_licenses_rows(raw)
     except json.JSONDecodeError:
         return []
-    return [
-        {
-            "package": entry.get("Name", ""),
-            "version": entry.get("Version", ""),
-            "license": entry.get("License", ""),
-            "source": entry.get("URL", ""),
-            "lang": "python",
-        }
-        for entry in data
-        if entry.get("Name")
-    ]
 
 
 def node_deps() -> list[dict[str, str]]:
-    """Collect Node deps via license-checker-rseidelsohn (= JSON output)."""
+    """Collect Node deps via pnpm, or license-checker-rseidelsohn without a pnpm lock."""
+    pnpm_folders = locked_folders("pnpm-lock.yaml")
+    if pnpm_folders:
+        command = ["pnpm", "licenses", "list", "--prod", "--json"]
+        return [row for folder in pnpm_folders for row in pnpm_rows(run_locked(command, folder))]
     # An installed checker is used as is; otherwise npx runs it from its own cache, so
     # nothing is installed machine-wide.
     if have("license-checker-rseidelsohn"):
@@ -91,7 +135,7 @@ def node_deps() -> list[dict[str, str]]:
         return []
 
     # Search candidate roots for a node project.
-    for candidate in [REPO_ROOT, REPO_ROOT / "frontend"]:
+    for candidate in LOCK_FOLDERS:
         if (candidate / "package.json").is_file():
             raw = run([*checker, "--json", "--production"], cwd=candidate)
             if not raw:
@@ -141,8 +185,12 @@ def render(rows: Iterable[dict[str, str]]) -> str:
 
 def main() -> int:
     rows: list[dict[str, str]] = []
-    rows.extend(python_deps())
-    rows.extend(node_deps())
+    try:
+        rows.extend(python_deps())
+        rows.extend(node_deps())
+    except (CollectionError, json.JSONDecodeError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
     if not rows:
         print(
             "warning: no deps collected (= no Python / Node env detected).\n"

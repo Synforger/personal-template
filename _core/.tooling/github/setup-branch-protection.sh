@@ -2,7 +2,7 @@
 set -e
 
 # Setup branch protection using GitHub Rulesets
-# Usage: ./scripts/setup-branch-protection.sh
+# Usage: bash .tooling/github/setup-branch-protection.sh  (GITHUB_OWNER= GITHUB_REPO= to name another repository)
 #
 # Single-maintainer public-OSS profile:
 #   - main + develop (feature -> develop -> main, three-tier flow)
