@@ -114,3 +114,20 @@ commit_docs() {
     run_docs_check
     [ "$status" -eq 0 ]
 }
+
+@test "a path under .git/ answers the same in a clone and in a linked worktree" {
+    printf 'See `.git/config`.\n\n```\n.git/\n└── config\n```\n' > README.md
+    commit_docs
+    git worktree add -q -b feature/linked "${BATS_TEST_TMPDIR}/linked"
+    run_docs_check
+    [ "$status" -eq 0 ]
+    cd "${BATS_TEST_TMPDIR}/linked"
+    [ -f .git ]
+    run_docs_check
+    [ "$status" -eq 0 ]
+    printf 'See `.git/no-such-file`.\n\n```\n.git/\n└── no-such-entry\n```\n' > README.md
+    run_docs_check
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"path not found: .git/no-such-file"* ]]
+    [[ "$output" == *"tree entry not found: .git/no-such-entry"* ]]
+}
