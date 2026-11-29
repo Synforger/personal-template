@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # Tests for .tooling/generate/gen_third_party_notices.py: the notes a repository adds to its notices, which
-# repositories have Python dependencies to list, what a uv lock counts, and what is rewritten in a file that
-# holds markers.
+# repositories have Python dependencies to list, what a uv lock counts and says when it names none, and what
+# is rewritten in a file that holds markers.
 
 load helpers
 
@@ -122,6 +122,25 @@ SH
     generate
     [ "$status" -eq 0 ] || { echo "$output"; false; }
     [ "$(rows | grep wcwidth)" = "| python | wcwidth | 0.2 | MIT | UNKNOWN |" ] || { rows; false; }
+}
+
+@test "a uv lock that names no run-time dependency is said so, and an unlisted one writes nothing" {
+    touch uv.lock
+    printf '%s\n' '#!/bin/sh' '[ "$1" = export ] && echo "{\"components\": []}" && exit 0' 'exit 9' \
+        > "${BATS_TEST_TMPDIR}/bin/uv"
+    chmod +x "${BATS_TEST_TMPDIR}/bin/uv"
+    generate
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    [ "$(tail -n 2 THIRD_PARTY_NOTICES.md)" = '
+This project has no run-time dependencies.' ] || { cat THIRD_PARTY_NOTICES.md; false; }
+    ! grep -q '^|' THIRD_PARTY_NOTICES.md || return 1
+    # A dependency the lock names for another platform is installed nowhere here: that is not "none".
+    printf '%s\n' '#!/bin/sh' '[ "$1" = export ] && echo "{\"components\": [{\"name\": \"elsewhere\"}]}" && exit 0' \
+        'echo "[]"' > "${BATS_TEST_TMPDIR}/bin/uv"
+    echo "written by hand" > THIRD_PARTY_NOTICES.md
+    generate
+    [ "$status" -eq 1 ] || { echo "$output"; false; }
+    [ "$(cat THIRD_PARTY_NOTICES.md)" = "written by hand" ]
 }
 
 @test "with a pair of markers only the table between them changes" {
