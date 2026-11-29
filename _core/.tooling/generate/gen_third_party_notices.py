@@ -6,8 +6,10 @@ The lock files at the repository root and in `frontend/` choose the tool of each
 - `uv.lock`         pip-licenses inside uv's environment
 - `pnpm-lock.yaml`  `pnpm licenses list` (production dependencies)
 
-Without a lock, Python reads the active environment's installed packages (pip-licenses) and Node reads
-`license-checker-rseidelsohn` where a `package.json` is. A tool a lock names that is missing or fails stops
+Without a lock, Python reads the active environment's installed packages (pip-licenses) where one of those
+two folders declares Python dependencies (`pyproject.toml`, `requirements*.txt`, `setup.py` or `setup.cfg`),
+and Node reads `license-checker-rseidelsohn` where a `package.json` is. A language that nothing declares is
+not listed, and nothing is installed for it. A tool a lock names that is missing or fails stops
 the run, and nothing is written. Running it twice on an unchanged environment gives an identical file.
 
 A repository may add `.tooling/repo/notice-notes.txt` for what those tools cannot list, such as a C library
@@ -28,6 +30,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = REPO_ROOT / "THIRD_PARTY_NOTICES.md"
 LOCK_FOLDERS = (REPO_ROOT, REPO_ROOT / "frontend")
+# Besides `uv.lock`: without one of these, the active environment holds no dependency of the repository.
+PYTHON_DECLARATIONS = ("pyproject.toml", "requirements*.txt", "setup.py", "setup.cfg")
 NOTES = REPO_ROOT / ".tooling" / "repo" / "notice-notes.txt"
 
 
@@ -60,6 +64,11 @@ def run(cmd: list[str], cwd: Path | None = None) -> str:
 def locked_folders(lock_name: str) -> list[Path]:
     """The folders that hold the lock file."""
     return [folder for folder in LOCK_FOLDERS if (folder / lock_name).is_file()]
+
+
+def declares_python() -> bool:
+    """Whether a file declares Python dependencies where lock files are looked for."""
+    return any(any(folder.glob(pattern)) for folder in LOCK_FOLDERS for pattern in PYTHON_DECLARATIONS)
 
 
 def run_locked(cmd: list[str], cwd: Path) -> str:
@@ -111,6 +120,8 @@ def python_deps() -> list[dict[str, str]]:
     if uv_folders:
         command = ["uv", "run", "--with", "pip-licenses", "pip-licenses", "--format", "json", "--with-urls"]
         return [row for folder in uv_folders for row in pip_licenses_rows(run_locked(command, folder))]
+    if not declares_python():
+        return []
     if not have("pip-licenses"):
         if have("pip"):
             print("info: installing pip-licenses into the active env", file=sys.stderr)
@@ -231,8 +242,8 @@ def main() -> int:
         return 1
     if not rows:
         print(
-            "warning: no deps collected (= no Python / Node env detected).\n"
-            "Run after `task setup` so pip-licenses / npm see installed deps.",
+            f"warning: no deps collected, {OUTPUT.name} is left as it is (= no Python / Node dependency\n"
+            "declared or installed). Run after `task setup` so pip-licenses / npm see installed deps.",
             file=sys.stderr,
         )
         return 1
