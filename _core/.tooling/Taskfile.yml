@@ -6,6 +6,8 @@
 # own tasks there, and defines `ci:repo`, the repository's steps of `ci`.
 # Only `audit` and `gen-notices` may be excluded and rewritten there; every
 # other task here must run under its name (`lint:template` checks it).
+# `pr:create` reads its line of .tooling/repo/repo-choices.yaml with shell in
+# place, as ci.yml has to for its own, so both take the same shapes of a line.
 # =============================================================================
 
 version: '3'

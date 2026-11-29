@@ -7,7 +7,9 @@ name: CI
 #
 # Distributed by the template: change it in the template repository. What a
 # repository needs installed goes into .github/actions/setup/action.yml, and the
-# runner of the gates into .tooling/repo/repo-choices.yaml.
+# runner of the gates into .tooling/repo/repo-choices.yaml. The job that reads
+# that choice checks out nothing else, so it reads the line with shell in place;
+# `task pr:create` reads `base_branch` the same way.
 #
 # Visibility guard: public-repo runner minutes are free; on a private
 # repository this workflow refuses to run so it can never consume the
