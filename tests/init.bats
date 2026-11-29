@@ -6,9 +6,11 @@ load helpers
 # mk_template_repo — minimal template-state layout with _core/ staging.
 mk_template_repo() {
     local dir="${BATS_TEST_TMPDIR}/template-${RANDOM}"
-    mkdir -p "${dir}/_core/scripts" "${dir}/_core/.tooling" "${dir}/_core/docs/internals"
+    mkdir -p "${dir}/_core/scripts" "${dir}/_core/.tooling/repo" "${dir}/_core/.tooling/template" "${dir}/_core/docs/internals"
     cp "${TEMPLATE_ROOT}/_core/scripts/init.py" "${dir}/_core/scripts/"
-    cat > "${dir}/_core/.tooling/bump-targets.yaml" <<'EOF'
+    cp "${TEMPLATE_ROOT}/_core/.tooling/template/manifest.py" "${dir}/_core/.tooling/template/"
+    printf '.tooling/template/manifest.py\n' > "${dir}/_core/.tooling/template/paths.base.txt"
+    cat > "${dir}/_core/.tooling/repo/bump-targets.yaml" <<'EOF'
 current_version: 9.9.9
 targets: []
 EOF
@@ -36,7 +38,25 @@ EOF
     mk_template_repo
     run python3 _core/scripts/init.py
     [ "$status" -eq 0 ]
-    grep -q "current_version: 0.0.0" .tooling/bump-targets.yaml
+    grep -q "current_version: 0.0.0" .tooling/repo/bump-targets.yaml
+}
+
+@test "init writes the lock of the shipped files, naming no template commit" {
+    mk_template_repo
+    run python3 _core/scripts/init.py
+    [ "$status" -eq 0 ]
+    expected="100644 $(git hash-object .tooling/template/manifest.py) .tooling/template/manifest.py"
+    [ "$(cat .tooling/repo/template-lock.txt)" = "${expected}" ]
+}
+
+@test "init drops the template's own file at a path _core also fills" {
+    mk_template_repo
+    mkdir -p docs/internals
+    echo "about the template" > docs/internals/verification.md
+    echo "for a derived repo" > _core/docs/internals/verification.md
+    run python3 _core/scripts/init.py
+    [ "$status" -eq 0 ]
+    grep -q "for a derived repo" docs/internals/verification.md
 }
 
 @test "init drops template-only files" {
@@ -90,7 +110,7 @@ EOF
     run python3 _core/scripts/init.py
     [ "$status" -eq 0 ]
     [ ! -f .tooling/setup-lib.sh ]
-    [ -f .tooling/bump-targets.yaml ]
+    [ -f .tooling/repo/bump-targets.yaml ]
 }
 
 @test "init drops the template bats suite and Japanese intro README" {
@@ -155,17 +175,18 @@ mk_placeholders() {
 
 # The whole template, not a fixture: a root file that drifted from its _core/ copy, or a document whose
 # filled name the docs check reads as a path, only shows on the real tree.
-@test "init on a copy of this template succeeds, and the derived repo passes its docs check" {
+@test "init on a copy of this template succeeds, and the derived repo passes task ci" {
     local dir="${BATS_TEST_TMPDIR}/real-${RANDOM}"
-    mkdir -p "${dir}"
-    git -C "${TEMPLATE_ROOT}" ls-files -z | (cd "${TEMPLATE_ROOT}" && xargs -0 tar -cf - --) | tar -xf - -C "${dir}"
+    copy_template "${dir}"
     cd "${dir}" || return 1
-    git init -q .
-    git config core.hooksPath /dev/null
+    git init -q -b feature/start .
     git remote add origin git@github.com:example-owner/example-repo.git
     run python3 _core/scripts/init.py
     [ "$status" -eq 0 ]
+    [ ! -d tests ]
     git add -A
-    run bash .tooling/local-ci/docs-check.sh
+    run task ci
     [ "$status" -eq 0 ] || { echo "$output" >&3; false; }
+    [[ "$output" == *"template drift: clean"* ]] || return 1
+    [[ "$output" == *"docs-check: clean"* ]] || return 1
 }

@@ -80,7 +80,36 @@ commit_docs() {
 
 @test "ignore file suppresses a flagged reference" {
     echo 'See `src/gone.py` for details.' > README.md
-    echo 'src/gone.py' > .tooling/local-ci/docs-check-ignore.txt
+    echo 'src/gone.py' > .tooling/repo/docs-check-ignore.txt
+    commit_docs
+    run_docs_check
+    [ "$status" -eq 0 ]
+}
+
+@test "an exception of the template's own list suppresses a reference" {
+    echo 'See `.githooks/pre-commit.repo` for details.' > README.md
+    commit_docs
+    run_docs_check
+    [ "$status" -eq 0 ]
+}
+
+@test "a path written from a declared root passes, and fails without the declaration" {
+    mkdir -p payload/src
+    echo "x" > payload/src/real.txt
+    echo 'See `src/real.txt` for details.' > README.md
+    commit_docs
+    run_docs_check
+    [ "$status" -eq 1 ]
+    printf '# shipped content\npayload/\n' > .tooling/repo/docs-check-roots.txt
+    echo 'Written for the unpacked layout: `not/here/yet.md`.' > payload/README.md
+    run_docs_check
+    [ "$status" -eq 0 ]
+}
+
+@test "a task of a Taskfile under templates/ counts as a task" {
+    mkdir -p kit/templates/project
+    printf 'version: "3"\ntasks:\n  bake:\n    cmds: [echo bake]\n' > kit/templates/project/Taskfile.yml
+    echo 'Run `task bake` in the new project.' > README.md
     commit_docs
     run_docs_check
     [ "$status" -eq 0 ]

@@ -1,0 +1,10 @@
+# What the template's own gates need on a runner, called by .github/workflows/ci.yml.
+name: Set up
+description: Install bats for the template's test suite
+
+runs:
+  using: composite
+  steps:
+    - name: Install bats
+      run: sudo apt-get update -q && sudo apt-get install -y -q bats
+      shell: bash

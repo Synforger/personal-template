@@ -4,20 +4,24 @@
 
 ## ここに入っているもの
 
-- **`Taskfile.yml`** — core task 群 (= setup / lint / test / build / docs:check / doctor / lint:versions / gen-notices / audit / clean / version:bump / release:cut 等の言語非依存 wrapper)
-- **`.tooling/versions.yaml`** — toolchain 真値 (= host / stack / shared build の floor バージョン、 アルファベット順)
-- **`.tooling/bump-targets.yaml`** — project version の真値 (= `current_version`) + bump 時に rewrite する file 一覧 (= 派生後に自分の version file を登録)
-- **`.tooling/local-ci/`** — anon-scan.sh / docs-check.sh / doctor.sh / lint-versions.sh / clean.sh / audit.sh / version-bump.sh / release-cut.sh / setup-lib.sh + setup-lib.ps1 (= bash / PowerShell 共通プリミティブ) / 関連 ignore リスト
-- **`.githooks/pre-commit`** — main/develop 直 commit guard + anon-scan + gitleaks secret scan
-- **`.github/`** — ISSUE_TEMPLATE 3 種 + workflows (= anon-check / version-bump)
-- **`scripts/`** — setup-branch-protection.sh / init.py / gen-third-party-notices.py / post-init-github-settings.sh / install-core.sh
+どの file が派生へ配られ続けるかの真値は `.tooling/template/paths.base.txt` (= 印の無い行は型が配り派生で書き換えない、 `?` は無ければ足す、 `!` は取り込みが写さない)。 `_core/` に file を足したら 1 行書く (型の `task ci` が見る)。
+
+- **`Taskfile.yml`** — 派生の根の雛形 (= stack の stub と `ci:repo`、 `.tooling/Taskfile.yml` を取り込む)
+- **`.tooling/Taskfile.yml`** — 共通の task (= ci / lint:template / template:sync / lint:test-contracts / docs:check / doctor / lint:versions / audit / clean / version:bump / release:cut 等)
+- **`.tooling/template/`** — 型の取り込みとずれの検査 (= sync.py / check_drift.py / manifest.py / paths.base.txt)
+- **`.tooling/local-ci/`** — docs-check / check_test_contracts / doctor / lint-versions / clean / audit / publish-check / version-bump / release-cut / setup-lib
+- **`.tooling/runners/`** — テスト 1 本の時間の上限つきの走らせ役 (= run_bats.py / run_scripts.py、 上限は引数)
+- **`.tooling/github/`** — setup-branch-protection.sh / post-init-github-settings.sh
+- **`.tooling/generate/`** — gen_third_party_notices.py
+- **`.tooling/repo/`** — 派生が書く宣言と値の雛形 (= versions.yaml / bump-targets.yaml / docs-check-ignore.txt / template-paths.txt / test-areas.txt)
+- **`.githooks/pre-commit`** — main/develop 直 commit guard + gitleaks secret scan + ずれの検査 + repo の hook
+- **`.github/`** — ISSUE_TEMPLATE 3 種 + workflows (= ci.yml) + actions/setup (= repo の道具の準備)
+- **`scripts/init.py`** — `task init` の本体 (= 派生を作る時だけ使う)
 - **`docs/`** — 利用者/contributor 2 層構造 (= README + setup/ + troubleshooting/ + reference/ + internals/)
-- **`SECURITY.md`** — vulnerability 報告手順 + threat model + audit log template
-- **`ROADMAP.md`** — 利用者向け「使える / 開発中 / 採用しない」 一覧 template
-- **`THIRD_PARTY_NOTICES.md`** — OSS dep snapshot (= `task gen-notices` で自動生成)
+- **`CONTRIBUTING.md`** / **`SECURITY.md`** / **`ROADMAP.md`** / **`THIRD_PARTY_NOTICES.md`**
 - **`personalize.py`** — パッケージ名 / GitHub URL 等の対話 rename
 - **`setup-requirements.txt`** — personalize.py の依存 (click + rich)
-- **`.gitignore`** — 共通 ignore (= anon-words.txt + 一般的 build artifact)
+- **`.gitignore`** — 共通 ignore
 - **`.vscode/`** — editor 設定
 
 ## ここに置く判断

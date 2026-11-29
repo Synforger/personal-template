@@ -22,6 +22,7 @@ venv/
 
 .githooks/*
 !/.githooks/pre-commit
+!/.githooks/pre-commit.repo
 
 
 # jupyter notebooks

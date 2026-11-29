@@ -36,12 +36,16 @@ run_hook() {
     done
 }
 
-@test "a detached HEAD at main is refused by the branch guard" {
+@test "a detached HEAD passes, at main's commit and on a commit no branch holds" {
     stand_on main detached
     for hook in .githooks/pre-commit _core/.githooks/pre-commit; do
         run_hook "${hook}"
-        [ "$status" -eq 1 ]
-        [[ "$output" == *"Can't commit on branch"* ]] || return 1
+        [ "$status" -eq 0 ]
+    done
+    git update-ref --no-deref HEAD "$(git commit-tree "$(git write-tree)" -p "${TIP}" -m loose)"
+    for hook in .githooks/pre-commit _core/.githooks/pre-commit; do
+        run_hook "${hook}"
+        [ "$status" -eq 0 ]
     done
 }
 
@@ -50,6 +54,7 @@ run_hook() {
         stand_on main on
         run_hook "${hook}"
         [ "$status" -eq 1 ]
+        [[ "$output" == *"Can't commit on branch"* ]] || return 1
         stand_on feature/work on
         run_hook "${hook}"
         [ "$status" -eq 0 ]
@@ -80,4 +85,16 @@ run_hook() {
             [ "$status" -eq 1 ]
         done
     done
+}
+
+@test "the repository's own hook runs after the template's steps, and its failure refuses the commit" {
+    stand_on feature/work on
+    mkdir .githooks
+    printf 'touch "%s/repo-ran"\n' "${BATS_TEST_TMPDIR}" > .githooks/pre-commit.repo
+    run_hook _core/.githooks/pre-commit
+    [ "$status" -eq 0 ]
+    [ -e "${BATS_TEST_TMPDIR}/repo-ran" ]
+    echo 'exit 3' > .githooks/pre-commit.repo
+    run_hook _core/.githooks/pre-commit
+    [ "$status" -eq 3 ]
 }

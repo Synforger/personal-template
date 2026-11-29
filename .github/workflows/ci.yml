@@ -1,8 +1,9 @@
 name: CI
 
-# Template-state self-check: run the template's own bats suite and the
-# docs gate on pull requests. Same visibility guard as the shipped
-# _core/.github/workflows/ci.yml — free on public, refuses on private.
+# The template's own gates on pull requests: `task ci` of the root Taskfile (the shipped list, the docs
+# check, the contract table and the bats suite). It has the shape of the shipped
+# _core/.github/workflows/ci.yml, setup action included. Same visibility guard: free on public, refuses
+# on private.
 
 on:
   pull_request:
@@ -21,10 +22,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
-      - name: Install bats
-        run: sudo apt-get update -q && sudo apt-get install -y -q bats
-      - name: Template bats suite
-        run: python3 .tooling/local-ci/run_bats.py tests/
-      - name: Docs gate
-        run: bash _core/.tooling/local-ci/docs-check.sh
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0   # the sync tests read the template's history
+          persist-credentials: false
+      # A pinned release archive, verified against its checksum, instead of an install script fetched at run time.
+      - name: Install go-task
+        env:
+          TASK_VERSION: v3.54.0
+          TASK_SHA256: 680859dbb4d881a9c72d4d9a8f510825450849af8567deacd7302c01124416fb
+        run: |
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --output task.tar.gz \
+            "https://github.com/go-task/task/releases/download/${TASK_VERSION}/task_linux_amd64.tar.gz"
+          echo "${TASK_SHA256}  task.tar.gz" | sha256sum --check -
+          sudo tar --extract --gzip --file task.tar.gz --directory /usr/local/bin task
+          rm task.tar.gz
+      - name: Set up the tools of the gates
+        uses: ./.github/actions/setup
+      - name: Run the local gate suite
+        run: task ci
