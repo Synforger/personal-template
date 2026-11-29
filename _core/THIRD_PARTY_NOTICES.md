@@ -23,7 +23,7 @@ git commit -m "chore: refresh THIRD_PARTY_NOTICES"
 ```
 
 Trigger conditions:
-- After every `pip install` / `npm install` / `cargo add` that touches
+- After every `uv add` / `pip install` / `pnpm add` / `npm install` that touches
   a new direct dep
 - Quarterly even when no new deps were added (= transitive deps shift)
 - Before every tagged release (= snapshot for the release notes)
