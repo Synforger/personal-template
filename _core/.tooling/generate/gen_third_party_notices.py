@@ -3,8 +3,12 @@
 
 The lock files at the repository root and in `frontend/` choose the tool of each language:
 
-- `uv.lock`         pip-licenses inside uv's environment
+- `uv.lock`         pip-licenses in a throwaway uv environment (run-time dependencies)
 - `pnpm-lock.yaml`  `pnpm licenses list` (production dependencies)
+
+With a `uv.lock`, only run-time dependencies are counted: uv's dependency groups (`dev` and any other default
+group) and the package that the folder's `pyproject.toml` names are left out, and the repository's own
+environment is neither read nor changed.
 
 Without a lock, Python reads the active environment's installed packages (pip-licenses) where one of those
 two folders declares Python dependencies (`pyproject.toml`, `requirements*.txt`, `setup.py` or `setup.cfg`),
@@ -27,6 +31,7 @@ second pair or an end before its start stops the run with the file and line, and
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -40,6 +45,17 @@ LOCK_FOLDERS = (REPO_ROOT, REPO_ROOT / "frontend")
 PYTHON_DECLARATIONS = ("pyproject.toml", "requirements*.txt", "setup.py", "setup.cfg")
 NOTES = REPO_ROOT / ".tooling" / "repo" / "notice-notes.txt"
 MARKS = (b"<!-- generated:start -->", b"<!-- generated:end -->")
+# A fresh environment (`--isolated`) without any default dependency group: `--no-dev` would drop `dev` only.
+UV_PIP_LICENSES = (
+    "uv", "run", "--isolated", "--no-default-groups",
+    "--with", "pip-licenses", "pip-licenses", "--format", "json", "--with-urls",
+)
+# The first `name` key after the `[project]` header, where the name is required to be written literally.
+# A pattern, because `tomllib` is newer than the oldest Python the template supports.
+PROJECT_NAME = re.compile(
+    r"""^\[project\][ \t]*(?:#[^\n]*)?$.*?^[ \t]*name[ \t]*=[ \t]*["']([A-Za-z0-9._-]+)["']""",
+    re.MULTILINE | re.DOTALL,
+)
 
 
 class CollectionError(Exception):
@@ -125,12 +141,32 @@ def pnpm_rows(raw: str) -> list[dict[str, str]]:
     ]
 
 
+def normalized(package: str) -> str:
+    """The form in which two spellings of one Python package name are equal (PEP 503)."""
+    return re.sub(r"[-_.]+", "-", package).lower()
+
+
+def without_project(rows: list[dict[str, str]], pyproject: str) -> list[dict[str, str]]:
+    """The rows without the package that the text of a `pyproject.toml` names as its project."""
+    found = PROJECT_NAME.search(pyproject)
+    if not found:
+        return rows
+    own = normalized(found.group(1))
+    return [row for row in rows if normalized(row["package"]) != own]
+
+
+def uv_rows(folder: Path) -> list[dict[str, str]]:
+    """The run-time dependencies of the uv project in a folder."""
+    rows = pip_licenses_rows(run_locked(list(UV_PIP_LICENSES), folder))
+    pyproject = folder / "pyproject.toml"
+    return without_project(rows, pyproject.read_text(encoding="utf-8")) if pyproject.is_file() else rows
+
+
 def python_deps() -> list[dict[str, str]]:
     """Collect Python deps via pip-licenses (= JSON output)."""
     uv_folders = locked_folders("uv.lock")
     if uv_folders:
-        command = ["uv", "run", "--with", "pip-licenses", "pip-licenses", "--format", "json", "--with-urls"]
-        return [row for folder in uv_folders for row in pip_licenses_rows(run_locked(command, folder))]
+        return [row for folder in uv_folders for row in uv_rows(folder)]
     if not declares_python():
         return []
     if not have("pip-licenses"):

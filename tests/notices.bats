@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # Tests for .tooling/generate/gen_third_party_notices.py: the notes a repository adds to its notices, which
-# repositories have Python dependencies to list, and what is rewritten in a file that holds markers.
+# repositories have Python dependencies to list, what a uv lock counts, and what is rewritten in a file that
+# holds markers.
 
 load helpers
 
@@ -78,6 +79,29 @@ rows() { grep '^| python ' THIRD_PARTY_NOTICES.md; }
         [ "$status" -eq 0 ] || { echo "${file}: ${output}"; false; }
         rm "${file}" THIRD_PARTY_NOTICES.md
     done
+}
+
+@test "with a uv lock neither the development groups nor the repository's own package is listed" {
+    printf '%s\n' '[project] # ours' 'version = "1"' "name = 'Own.Tool'" \
+        'authors = [' '    { name = "Someone" },' ']' > pyproject.toml
+    touch uv.lock
+    # A stand-in for uv: the groups it installs by default are listed unless the run asks for a fresh
+    # environment without them, and the project is listed under another spelling of its name.
+    cat > "${BATS_TEST_TMPDIR}/bin/uv" <<'SH'
+#!/bin/sh
+rows='{"Name": "own_tool", "Version": "1", "License": "MIT", "URL": "UNKNOWN"},
+      {"Name": "runtime-dep", "Version": "1.0", "License": "MIT", "URL": "UNKNOWN"}'
+fresh=0
+for option in "$@"; do
+    case "$option" in --isolated | --no-default-groups) fresh=$((fresh + 1)) ;; esac
+done
+[ "$fresh" -eq 2 ] || rows="$rows, {\"Name\": \"pytest\", \"Version\": \"9\", \"License\": \"MIT\", \"URL\": \"UNKNOWN\"}"
+echo "[$rows]"
+SH
+    chmod +x "${BATS_TEST_TMPDIR}/bin/uv"
+    generate
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    [ "$(rows)" = "| python | runtime-dep | 1.0 | MIT | UNKNOWN |" ] || { rows; false; }
 }
 
 @test "with a pair of markers only the table between them changes" {
