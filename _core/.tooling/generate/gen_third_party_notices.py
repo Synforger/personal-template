@@ -6,9 +6,10 @@ The lock files at the repository root and in `frontend/` choose the tool of each
 - `uv.lock`         pip-licenses in a throwaway uv environment (run-time dependencies)
 - `pnpm-lock.yaml`  `pnpm licenses list` (production dependencies)
 
-With a `uv.lock`, only run-time dependencies are counted: uv's dependency groups (`dev` and any other default
-group) and the package that the folder's `pyproject.toml` names are left out, and the repository's own
-environment is neither read nor changed.
+With a `uv.lock`, only run-time dependencies are counted, and the lock says which: the rows are the packages
+that `uv export --locked` names without uv's default groups (`dev` and any other) and without the project
+itself. Their licenses are read in a throwaway environment, so the repository's own environment is neither
+read nor changed. A lock that is behind `pyproject.toml` stops the run.
 
 Without a lock, Python reads the active environment's installed packages (pip-licenses) where one of those
 two folders declares Python dependencies (`pyproject.toml`, `requirements*.txt`, `setup.py` or `setup.cfg`),
@@ -45,16 +46,16 @@ LOCK_FOLDERS = (REPO_ROOT, REPO_ROOT / "frontend")
 PYTHON_DECLARATIONS = ("pyproject.toml", "requirements*.txt", "setup.py", "setup.cfg")
 NOTES = REPO_ROOT / ".tooling" / "repo" / "notice-notes.txt"
 MARKS = (b"<!-- generated:start -->", b"<!-- generated:end -->")
-# A fresh environment (`--isolated`) without any default dependency group: `--no-dev` would drop `dev` only.
-UV_PIP_LICENSES = (
-    "uv", "run", "--isolated", "--no-default-groups",
-    "--with", "pip-licenses", "pip-licenses", "--format", "json", "--with-urls",
+# What the lock counts. CycloneDX names every package, while the requirements format gives a local path
+# dependency as its path alone. `--locked` neither rewrites the lock nor reads one that is behind.
+UV_EXPORT = (
+    "uv", "export", "--locked", "--no-default-groups", "--no-emit-project", "--format", "cyclonedx1.5",
 )
-# The first `name` key after the `[project]` header, where the name is required to be written literally.
-# A pattern, because `tomllib` is newer than the oldest Python the template supports.
-PROJECT_NAME = re.compile(
-    r"""^\[project\][ \t]*(?:#[^\n]*)?$.*?^[ \t]*name[ \t]*=[ \t]*["']([A-Za-z0-9._-]+)["']""",
-    re.MULTILINE | re.DOTALL,
+# Where the licenses are read: a fresh environment without any default dependency group. `--with-system`,
+# because pip-licenses otherwise hides itself and its own dependencies, even where the repository uses them.
+UV_PIP_LICENSES = (
+    "uv", "run", "--isolated", "--no-default-groups", "--with", "pip-licenses",
+    "pip-licenses", "--with-system", "--format", "json", "--with-urls",
 )
 
 
@@ -146,20 +147,40 @@ def normalized(package: str) -> str:
     return re.sub(r"[-_.]+", "-", package).lower()
 
 
-def without_project(rows: list[dict[str, str]], pyproject: str) -> list[dict[str, str]]:
-    """The rows without the package that the text of a `pyproject.toml` names as its project."""
-    found = PROJECT_NAME.search(pyproject)
-    if not found:
-        return rows
-    own = normalized(found.group(1))
-    return [row for row in rows if normalized(row["package"]) != own]
+def exported_versions(raw: str) -> dict[str, set[str]]:
+    """The locked versions of each package in `uv export`'s CycloneDX output; none for one without a version."""
+    packages: dict[str, set[str]] = {}
+    for component in json.loads(raw).get("components", []):
+        versions = packages.setdefault(normalized(component["name"]), set())
+        if component.get("version"):
+            versions.add(component["version"])
+    return packages
+
+
+def only_exported(rows: list[dict[str, str]], exported: dict[str, set[str]]) -> list[dict[str, str]]:
+    """One row for each installed version of an exported package.
+
+    pip-licenses also sees the environment it runs in, which can hold another version of a package: where a
+    locked version is among a package's rows, only the locked ones stay. Where none is (no version in the
+    export, or one spelled differently), every row of the package stays, so that none is lost.
+    """
+    found: dict[str, dict[str, dict[str, str]]] = {}
+    for row in rows:
+        name = normalized(row["package"])
+        if name in exported:
+            found.setdefault(name, {})[row["version"]] = row
+    return [
+        row
+        for name, by_version in found.items()
+        for version, row in by_version.items()
+        if version in exported[name] or not exported[name] & by_version.keys()
+    ]
 
 
 def uv_rows(folder: Path) -> list[dict[str, str]]:
     """The run-time dependencies of the uv project in a folder."""
-    rows = pip_licenses_rows(run_locked(list(UV_PIP_LICENSES), folder))
-    pyproject = folder / "pyproject.toml"
-    return without_project(rows, pyproject.read_text(encoding="utf-8")) if pyproject.is_file() else rows
+    exported = exported_versions(run_locked(list(UV_EXPORT), folder))
+    return only_exported(pip_licenses_rows(run_locked(list(UV_PIP_LICENSES), folder)), exported)
 
 
 def python_deps() -> list[dict[str, str]]:

@@ -12,7 +12,7 @@
 - **`.tooling/local-ci/`** — docs-check / check_test_contracts / doctor / lint-versions / clean / audit / publish-check / version-bump / release-cut / setup-lib
 - **`.tooling/runners/`** — テスト 1 本の時間の上限つきの走らせ役 (= run_bats.py / run_scripts.py、 上限は引数)
 - **`.tooling/github/`** — setup-branch-protection.sh / post-init-github-settings.sh
-- **`.tooling/generate/`** — gen_third_party_notices.py (= `uv.lock` と `pnpm-lock.yaml` の在る folder は実行時の依存だけを数える (開発の依存と repo 自身の package は表に入れない)。道具が数えない同梱物の license の注記は、派生が足す `.tooling/repo/notice-notes.txt` に 1 行 `<package> | <注記>`。`THIRD_PARTY_NOTICES.md` に `<!-- generated:start -->` と `<!-- generated:end -->` の行が 1 組在れば表をその間にだけ書き、無ければ全体を書く)
+- **`.tooling/generate/`** — gen_third_party_notices.py (= `uv.lock` と `pnpm-lock.yaml` の在る folder は実行時の依存だけを数える (開発の依存と repo 自身の package は表に入れない。uv では `uv export` が lock から名指す package が表になり、lock が `pyproject.toml` より古いと止まる)。道具が数えない同梱物の license の注記は、派生が足す `.tooling/repo/notice-notes.txt` に 1 行 `<package> | <注記>`。`THIRD_PARTY_NOTICES.md` に `<!-- generated:start -->` と `<!-- generated:end -->` の行が 1 組在れば表をその間にだけ書き、無ければ全体を書く)
 - **`.tooling/repo/`** — 派生が書く宣言と値の雛形 (= versions.yaml / bump-targets.yaml / docs-check-ignore.txt / template-paths.txt / test-areas.txt)
 - **`.githooks/pre-commit`** — main/develop 直 commit guard + gitleaks secret scan + ずれの検査 + repo の hook
 - **`.github/`** — ISSUE_TEMPLATE 3 種 + workflows (= ci.yml) + actions/setup (= repo の道具の準備)

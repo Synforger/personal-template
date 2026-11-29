@@ -81,27 +81,47 @@ rows() { grep '^| python ' THIRD_PARTY_NOTICES.md; }
     done
 }
 
-@test "with a uv lock neither the development groups nor the repository's own package is listed" {
-    printf '%s\n' '[project] # ours' 'version = "1"' "name = 'Own.Tool'" \
-        'authors = [' '    { name = "Someone" },' ']' > pyproject.toml
+# A stand-in for uv in a repository with a lock. `export` names the run-time packages. `run` lists what is
+# installed: the project, the packages of the default groups unless they are turned off, and, only with
+# `--with-system`, pip-licenses' own packages: prettytable (also in the stand-in's default group) and
+# wcwidth (also a run-time package, here at a second version).
+mk_uv_stand_in() {
     touch uv.lock
-    # A stand-in for uv: the groups it installs by default are listed unless the run asks for a fresh
-    # environment without them, and the project is listed under another spelling of its name.
     cat > "${BATS_TEST_TMPDIR}/bin/uv" <<'SH'
 #!/bin/sh
-rows='{"Name": "own_tool", "Version": "1", "License": "MIT", "URL": "UNKNOWN"},
-      {"Name": "runtime-dep", "Version": "1.0", "License": "MIT", "URL": "UNKNOWN"}'
-fresh=0
-for option in "$@"; do
-    case "$option" in --isolated | --no-default-groups) fresh=$((fresh + 1)) ;; esac
-done
-[ "$fresh" -eq 2 ] || rows="$rows, {\"Name\": \"pytest\", \"Version\": \"9\", \"License\": \"MIT\", \"URL\": \"UNKNOWN\"}"
+has() { case " $args " in *" $1 "*) return 0 ;; esac; return 1; }
+row() { printf '{"Name": "%s", "Version": "%s", "License": "MIT", "URL": "UNKNOWN"}' "$1" "$2"; }
+args="$*"
+if [ "$1" = export ]; then
+    dev=''
+    has --no-default-groups || dev=', {"name": "pytest", "version": "9"}, {"name": "prettytable", "version": "3"}'
+    own=''
+    has --no-emit-project || own=', {"name": "own-tool", "version": "1"}'
+    echo "{\"components\": [{\"name\": \"runtime-dep\", \"version\": \"1.0\"},
+        {\"name\": \"wcwidth\", \"version\": \"0.2\"}, {\"name\": \"local-dep\"}${dev}${own}]}"
+    exit 0
+fi
+rows="$(row own_tool 1), $(row Runtime_Dep 1.0), $(row local-dep 3), $(row local-dep 3)"
+has --no-default-groups && has --isolated || rows="$rows, $(row pytest 9)"
+has --with-system && rows="$rows, $(row pip-licenses 5), $(row prettytable 3), $(row wcwidth 0.2), $(row wcwidth 0.9)"
 echo "[$rows]"
 SH
     chmod +x "${BATS_TEST_TMPDIR}/bin/uv"
+}
+
+@test "with a uv lock neither the development groups nor the repository's own package is listed" {
+    mk_uv_stand_in
     generate
     [ "$status" -eq 0 ] || { echo "$output"; false; }
-    [ "$(rows)" = "| python | runtime-dep | 1.0 | MIT | UNKNOWN |" ] || { rows; false; }
+    [ "$(rows | grep -v wcwidth)" = "| python | local-dep | 3 | MIT | UNKNOWN |
+| python | Runtime_Dep | 1.0 | MIT | UNKNOWN |" ] || { rows; false; }
+}
+
+@test "with a uv lock a dependency that pip-licenses uses too is listed, at the locked version only" {
+    mk_uv_stand_in
+    generate
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    [ "$(rows | grep wcwidth)" = "| python | wcwidth | 0.2 | MIT | UNKNOWN |" ] || { rows; false; }
 }
 
 @test "with a pair of markers only the table between them changes" {
