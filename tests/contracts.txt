@@ -16,4 +16,5 @@ _core/.tooling/local-ci/check_test_contracts.py | tests/check-test-contracts.bat
 _core/.tooling/local-ci/docs-check.sh | tests/docs-check.bats | A document naming a path, tree entry or task that is not there, or holding a conflict marker, fails; declared exceptions pass, and a declared shipped folder is a root whose own documents are left alone.
 _core/.tooling/local-ci/version-bump.sh | tests/version-bump.bats | A bump rewrites the version in every declared file, and a targets file it cannot read changes nothing.
 _core/.tooling/local-ci/clean.sh | tests/clean.bats | Cleaning removes the repository's declared paths and removes nothing when one leaves the repository.
+_core/.tooling/generate/gen_third_party_notices.py | tests/notices.bats | A package's note in .tooling/repo/notice-notes.txt follows its license, no file leaves the notices as the tools list them, a note for no dependency is named, and a line of another shape writes nothing.
 _core/scripts/init.py | tests/init.bats | A new repository from the template gets `_core/` at its root, its name from origin and a lock of the shipped files, and passes its gates.

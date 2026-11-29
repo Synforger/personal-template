@@ -9,6 +9,11 @@ The lock files at the repository root and in `frontend/` choose the tool of each
 Without a lock, Python reads the active environment's installed packages (pip-licenses) and Node reads
 `license-checker-rseidelsohn` where a `package.json` is. A tool a lock names that is missing or fails stops
 the run, and nothing is written. Running it twice on an unchanged environment gives an identical file.
+
+A repository may add `.tooling/repo/notice-notes.txt` for what those tools cannot list, such as a C library
+bundled inside a wheel: one `<package> | <note>` per line (blank lines and lines starting with `#` are
+skipped). The note follows the package's license in parentheses. A package named there that is not a
+dependency is reported on stderr; a line of another shape stops the run, and nothing is written.
 """
 
 from __future__ import annotations
@@ -23,10 +28,15 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = REPO_ROOT / "THIRD_PARTY_NOTICES.md"
 LOCK_FOLDERS = (REPO_ROOT, REPO_ROOT / "frontend")
+NOTES = REPO_ROOT / ".tooling" / "repo" / "notice-notes.txt"
 
 
 class CollectionError(Exception):
     """A tool that a lock file names could not list the dependencies."""
+
+
+class NotesError(Exception):
+    """A line of the repository's notes file cannot be used."""
 
 
 def have(name: str) -> bool:
@@ -159,6 +169,33 @@ def node_deps() -> list[dict[str, str]]:
 
 
 
+def load_notes(path: Path) -> dict[str, str]:
+    """The note of each package in the notes file; none when there is no file."""
+    if not path.is_file():
+        return {}
+    notes: dict[str, str] = {}
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        package, _, note = (part.strip() for part in line.partition("|"))
+        # A second `|` would add a column to the table; a second line would replace the first note unseen.
+        if not package or not note or "|" in note or package in notes:
+            where = f"{path.relative_to(REPO_ROOT)}:{number}"
+            raise NotesError(f"{where}: expected one `<package> | <note>` line per package, got: {line}")
+        notes[package] = note
+    return notes
+
+
+def with_notes(rows: list[dict[str, str]], notes: dict[str, str]) -> list[dict[str, str]]:
+    """The rows with each noted package's license followed by its note in parentheses."""
+    return [
+        {**row, "license": f"{row['license'] or 'UNKNOWN'} ({notes[row['package']]})"}
+        if row["package"] in notes
+        else row
+        for row in rows
+    ]
+
+
 def render(rows: Iterable[dict[str, str]]) -> str:
     rows = sorted(rows, key=lambda r: (r["lang"], r["package"].lower(), r["version"]))
     lines = [
@@ -186,9 +223,10 @@ def render(rows: Iterable[dict[str, str]]) -> str:
 def main() -> int:
     rows: list[dict[str, str]] = []
     try:
+        notes = load_notes(NOTES)
         rows.extend(python_deps())
         rows.extend(node_deps())
-    except (CollectionError, json.JSONDecodeError) as error:
+    except (CollectionError, NotesError, json.JSONDecodeError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     if not rows:
@@ -198,7 +236,9 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
-    OUTPUT.write_text(render(rows), encoding="utf-8")
+    for package in sorted(notes.keys() - {row["package"] for row in rows}):
+        print(f"warning: {NOTES.relative_to(REPO_ROOT)} names {package}, which is not a dependency", file=sys.stderr)
+    OUTPUT.write_text(render(with_notes(rows, notes)), encoding="utf-8")
     print(f"wrote {OUTPUT.relative_to(REPO_ROOT)} ({len(rows)} entries)")
     return 0
 
