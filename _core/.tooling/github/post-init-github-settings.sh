@@ -107,7 +107,8 @@ echo "    delete_branch_on_merge=true, squash+rebase only, auto-merge off"
 echo
 echo "=== 4. Branch protection (main) ==="
 if [ -x "${SCRIPT_DIR}/setup-branch-protection.sh" ]; then
-    bash "${SCRIPT_DIR}/setup-branch-protection.sh" "${FULL}"
+    # the script reads the repository from these two variables (it takes no argument)
+    GITHUB_OWNER="${OWNER}" GITHUB_REPO="${REPO}" bash "${SCRIPT_DIR}/setup-branch-protection.sh"
 else
     echo "    warning: setup-branch-protection.sh not found / not executable; skipped"
 fi
