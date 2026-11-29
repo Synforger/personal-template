@@ -34,7 +34,7 @@
 - `task clean LAYER=<layer>` — layer 別 build artefact / cache 削除 (= python/node/rust/swift/kotlin/cs/docs/all)
 - `task version:bump LEVEL=<level>` — `.tooling/repo/bump-targets.yaml` の `current_version` を bump + 列挙 file を rewrite (LEVEL=patch|minor|major、 DRY_RUN=1 で plan 確認)
 - `task release:cut LEVEL=<level>` — version:bump + git commit + tag + push 1 発 (= SKIP_PUSH=1 で local 留め、 DRY_RUN=1 で plan 確認)
-- `task gen-notices` — THIRD_PARTY_NOTICES.md を installed dep tree から再生成
+- `task gen-notices` — THIRD_PARTY_NOTICES.md を installed dep tree から再生成 (= `<!-- generated:start -->` と `<!-- generated:end -->` の行が在れば表をその間にだけ書く)
 - `task setup:branch-protection` — main / develop の保護を gh CLI で設定
 - `task lint:template` — 型から受け取った file の手の書き換えを断る
 - `task template:sync` — 型の最新の file を取り込む
