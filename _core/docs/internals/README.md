@@ -19,7 +19,7 @@
 1. `feature/<scope>` branch を切る
 2. 実装 + `task lint` + `task test:unit` を緑にする
 3. PR を出す (= squash merge + delete-branch)
-4. main 保護で直接 push は不可、 `task setup:branch-protection` で gh CLI 経由設定
+4. main と develop は保護で直接 push 不可、 `task setup:branch-protection` で gh CLI 経由設定
 
 ## ローカル CI ガード
 

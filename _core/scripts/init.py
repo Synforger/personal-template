@@ -147,6 +147,7 @@ TEMPLATE_ONLY = [
     "tests/contracts.txt",
     "tests/docs-check.bats",
     "tests/init.bats",
+    "tests/notices.bats",
     "tests/template-sync.bats",
     "tests/version-bump.bats",
     "tests/helpers.bash",
