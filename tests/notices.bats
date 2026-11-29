@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# Tests for .tooling/generate/gen_third_party_notices.py: the notes a repository adds to its notices, and
-# which repositories have Python dependencies to list.
+# Tests for .tooling/generate/gen_third_party_notices.py: the notes a repository adds to its notices, which
+# repositories have Python dependencies to list, and what is rewritten in a file that holds markers.
 
 load helpers
 
@@ -77,5 +77,50 @@ rows() { grep '^| python ' THIRD_PARTY_NOTICES.md; }
         generate
         [ "$status" -eq 0 ] || { echo "${file}: ${output}"; false; }
         rm "${file}" THIRD_PARTY_NOTICES.md
+    done
+}
+
+@test "with a pair of markers only the table between them changes" {
+    printf '%s\r\n' '# Ours' '<!-- generated:start -->' '| old table |' '<!-- generated:end -->' > THIRD_PARTY_NOTICES.md
+    printf 'by hand, no final newline  ' >> THIRD_PARTY_NOTICES.md
+    printf '%s\r\n' '# Ours' '<!-- generated:start -->' \
+        '| lang | package | version | license | source |' '|---|---|---|---|---|' \
+        '| python | plain | 2.0 | BSD | UNKNOWN |' \
+        '| python | sounddevice | 1.0 | MIT | [link](https://example.com/a) |' \
+        '<!-- generated:end -->' > expected
+    printf 'by hand, no final newline  ' >> expected
+    generate
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    cmp expected THIRD_PARTY_NOTICES.md
+}
+
+@test "a file without markers, even one naming them inside a line, is written whole as a missing one is" {
+    generate
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    [ "$(head -n 8 THIRD_PARTY_NOTICES.md)" = '# Third-Party Notices
+
+This file is **auto-generated** by `task gen-notices` (=
+`.tooling/generate/gen_third_party_notices.py`). Do not edit by hand;
+re-run the generator and commit the diff.
+
+| lang | package | version | license | source |
+|---|---|---|---|---|' ]
+    cp THIRD_PARTY_NOTICES.md whole
+    echo 'The `<!-- generated:start -->` line, by hand.' > THIRD_PARTY_NOTICES.md
+    generate
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    cmp whole THIRD_PARTY_NOTICES.md
+}
+
+@test "markers that do not form one pair are named by line and nothing is written" {
+    local s='<!-- generated:start -->' e='<!-- generated:end -->'
+    # <the line to be named>:<the file's lines, joined by "/">
+    for case in "2:a/$s" "1:$e/a" "1:$e/$s" "2:$s/$s/$e" "3:$s/$e/$s/$e" "3:$s/$e/$e"; do
+        tr '/' '\n' <<< "${case#*:}" > THIRD_PARTY_NOTICES.md
+        cp THIRD_PARTY_NOTICES.md before
+        generate
+        [ "$status" -eq 1 ] || { echo "${case} passed"; false; }
+        [[ "$output" == *"error: THIRD_PARTY_NOTICES.md:${case%%:*}: "* ]] || { echo "${case}: ${output}"; false; }
+        cmp before THIRD_PARTY_NOTICES.md
     done
 }

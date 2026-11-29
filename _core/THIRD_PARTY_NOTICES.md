@@ -22,6 +22,10 @@ git add THIRD_PARTY_NOTICES.md
 git commit -m "chore: refresh THIRD_PARTY_NOTICES"
 ```
 
+To keep sections written by hand, put a line `<!-- generated:start -->` and a line
+`<!-- generated:end -->` in this file: only the table is then written between them,
+and the rest stays. Without these lines the whole file is replaced.
+
 Trigger conditions:
 - After every `uv add` / `pip install` / `pnpm add` / `npm install` that touches
   a new direct dep
