@@ -25,8 +25,8 @@ GITHUB_OWNER="your-org" GITHUB_REPO="your-repo" bash .tooling/github/setup-branc
 
 | ruleset の名前 | 対象の branch |
 |---|---|
-| `Protect main` | `refs/heads/main` (develop からの release の PR を受ける) |
-| `Protect develop` | `refs/heads/develop` (feature の branch の PR を受ける) |
+| `Protect main` | `main` (develop からの release の PR を受ける。ruleset の条件の値は refs/heads/main) |
+| `Protect develop` | `develop` (feature の branch の PR を受ける。ruleset の条件の値は refs/heads/develop) |
 
 2 本の中身は同じで、enforcement は `active`。
 
