@@ -82,3 +82,10 @@ mk_target() {
 
 # sync_into <template clone> <repository>
 sync_into() { run python3 "$1/_core/.tooling/template/sync.py" --into "$2"; }
+
+# first_sync — take the template at $TEMPLATE into $REPO, the current directory, and commit it.
+first_sync() {
+    sync_into "${TEMPLATE}" "${REPO}"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    commit_all "take the template"
+}

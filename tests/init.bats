@@ -118,6 +118,7 @@ EOF
     mkdir -p tests
     echo "bats" > tests/init.bats
     echo "bats" > tests/helpers.bash
+    echo "bats" > tests/added-later.bats
     echo "intro" > README.ja.md
     run python3 _core/scripts/init.py
     [ "$status" -eq 0 ]

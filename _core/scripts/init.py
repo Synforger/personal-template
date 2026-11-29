@@ -135,31 +135,23 @@ def remove_root_only_files() -> None:
 
 
 # Template-state files _core/ does not ship and a derived repo must not
-# inherit: the template's own bats suite, its contract table and its Japanese
-# intro README.
+# inherit: the template's Japanese intro README, the guide to starting from it,
+# and its own test suite with the suite's helpers and contract table. The suite
+# is named by shape, so that a new test file of the template needs no line here.
 TEMPLATE_ONLY = [
     "docs/internals/template-usage.md",
     "README.ja.md",
-    "tests/branch-guard.bats",
-    "tests/check-drift.bats",
-    "tests/check-test-contracts.bats",
-    "tests/clean.bats",
+    "tests/*.bats",
     "tests/contracts.txt",
-    "tests/docs-check.bats",
-    "tests/init.bats",
-    "tests/notices.bats",
-    "tests/template-sync.bats",
-    "tests/version-bump.bats",
     "tests/helpers.bash",
 ]
 
 
 def cleanup_template_only_files() -> None:
-    for rel in TEMPLATE_ONLY:
-        p = REPO_ROOT / rel
-        if p.exists():
-            p.unlink()
-            print(f"  removed template-only file {rel}")
+    for pattern in TEMPLATE_ONLY:
+        for path in sorted(REPO_ROOT.glob(pattern)):
+            path.unlink()
+            print(f"  removed template-only file {path.relative_to(REPO_ROOT).as_posix()}")
     tests_dir = REPO_ROOT / "tests"
     if tests_dir.is_dir() and not any(tests_dir.iterdir()):
         tests_dir.rmdir()
