@@ -12,8 +12,8 @@
 - **`.tooling/local-ci/`** — docs-check / check_test_contracts / doctor / lint-versions / clean / audit / publish-check / version-bump / release-cut / setup-lib
 - **`.tooling/runners/`** — テスト 1 本の時間の上限つきの走らせ役 (= run_bats.py / run_scripts.py、 上限は引数)
 - **`.tooling/github/`** — setup-branch-protection.sh / post-init-github-settings.sh
-- **`.tooling/generate/`** — gen_third_party_notices.py (= `uv.lock` と `pnpm-lock.yaml` の在る folder は実行時の依存だけを数える (開発の依存と repo 自身の package は表に入れない。uv では `uv export` が lock から名指す package が表になり、lock が `pyproject.toml` より古いと止まる)。道具が数えない同梱物の license の注記は、派生が足す `.tooling/repo/notice-notes.txt` に 1 行 `<package> | <注記>`。`THIRD_PARTY_NOTICES.md` に `<!-- generated:start -->` と `<!-- generated:end -->` の行が 1 組在れば表をその間にだけ書き、無ければ全体を書く)
-- **`.tooling/repo/`** — 派生が書く宣言と値の雛形 (= versions.yaml / bump-targets.yaml / docs-check-ignore.txt / template-paths.txt / test-areas.txt)
+- **`.tooling/generate/`** — gen_third_party_notices.py (= `uv.lock` と `pnpm-lock.yaml` の在る folder は実行時の依存だけを数える (開発の依存と repo 自身の package は表に入れない。uv では `uv export` が lock から名指す package が表になり、lock が `pyproject.toml` より古いと止まる)。lock の道具が実行時の依存は無いと答えた repo では、表の代わりに `This project has no run-time dependencies.` の 1 行を書く (lock が無い・道具が数えられない・名指された依存が 1 つも入っていない時は、file に触らず exit 1)。道具が数えない同梱物の license の注記は、派生が足す `.tooling/repo/notice-notes.txt` に 1 行 `<package> | <注記>`。`THIRD_PARTY_NOTICES.md` に `<!-- generated:start -->` と `<!-- generated:end -->` の行が 1 組在れば表をその間にだけ書き、無ければ全体を書く)
+- **`.tooling/repo/`** — 派生が書く宣言と値の雛形 (= versions.yaml / bump-targets.yaml / docs-check-ignore.txt / template-paths.txt / test-areas.txt / repo-choices.yaml)。`repo-choices.yaml` は `ci.yml` の gates が走る runner `ci_runner` と `task pr:create` の base `base_branch` を持つ (file か行が無ければ `ubuntu-latest` と `develop`)
 - **`.githooks/pre-commit`** — main/develop 直 commit guard + gitleaks secret scan + ずれの検査 + repo の hook
 - **`.github/`** — ISSUE_TEMPLATE 3 種 + workflows (= ci.yml) + actions/setup (= repo の道具の準備)
 - **`scripts/init.py`** — `task init` の本体 (= 派生を作る時だけ使う)

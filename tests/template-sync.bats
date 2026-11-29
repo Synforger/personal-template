@@ -21,13 +21,6 @@ setup() {
     cd "${REPO}"
 }
 
-# first_sync — take the template and commit it.
-first_sync() {
-    sync_into "${TEMPLATE}" "${REPO}"
-    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-    commit_all "take the template"
-}
-
 # template_commit_all <message>
 template_commit_all() { (cd "${TEMPLATE}" && commit_all "$1"); }
 
