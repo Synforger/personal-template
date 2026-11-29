@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Initialise a repo derived from personal-template.
 
-Promotes `_core/` to the repo root, resets the project version, and removes
-template-only scaffolding. The template ships no language scaffolding — after
-init, fill in the stack stubs in Taskfile.yml (or add a Taskfile.local.yml)
+Promotes `_core/` to the repo root, resets the project version, removes
+template-only scaffolding, and writes the template lock (what `task
+lint:template` and `task template:sync` compare with). The template ships no
+language scaffolding — after init, fill in the stack stubs in Taskfile.yml
 with your project's real commands.
 
 Usage:
@@ -100,7 +101,7 @@ def promote_core() -> None:
 
 def reset_project_version() -> None:
     """Reset current_version in bump-targets.yaml to 0.0.0 for the new project."""
-    bt = REPO_ROOT / ".tooling" / "bump-targets.yaml"
+    bt = REPO_ROOT / ".tooling" / "repo" / "bump-targets.yaml"
     if not bt.exists():
         return
     text = bt.read_text()
@@ -115,13 +116,38 @@ def reset_project_version() -> None:
     print("  reset current_version to 0.0.0")
 
 
+# The template's own files at a path `_core/` also fills: removed before the promotion.
+ROOT_ONLY = [
+    "docs/internals/verification.md",
+]
+
+
+def remove_root_only_files() -> None:
+    for rel in ROOT_ONLY:
+        p = REPO_ROOT / rel
+        if not p.exists():
+            continue
+        p.unlink()
+        folder = p.parent
+        while folder != REPO_ROOT and not any(folder.iterdir()):
+            folder.rmdir()
+            folder = folder.parent
+
+
 # Template-state files _core/ does not ship and a derived repo must not
-# inherit: the template's own bats suite and its Japanese intro README.
+# inherit: the template's own bats suite, its contract table and its Japanese
+# intro README.
 TEMPLATE_ONLY = [
     "docs/internals/template-usage.md",
     "README.ja.md",
-    "tests/init.bats",
+    "tests/branch-guard.bats",
+    "tests/check-drift.bats",
+    "tests/check-test-contracts.bats",
+    "tests/clean.bats",
+    "tests/contracts.txt",
     "tests/docs-check.bats",
+    "tests/init.bats",
+    "tests/template-sync.bats",
     "tests/version-bump.bats",
     "tests/helpers.bash",
 ]
@@ -180,8 +206,25 @@ def fill_repo_placeholders() -> None:
         print(f"  left for you to write: {' '.join(left)}")
 
 
+def write_template_lock() -> None:
+    """Record the shipped files as the template's version, for the drift check and the next sync."""
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(REPO_ROOT / ".tooling" / "template"))
+    import manifest  # the template's own reader of its declarations, in its promoted place
+
+    path_list = manifest.parse_path_list((REPO_ROOT / manifest.PATH_LIST).read_text(encoding="utf-8"))
+    entries = manifest.work_tree_entries(REPO_ROOT, list(path_list.shipped))
+    absent = sorted(set(path_list.shipped) - set(entries))
+    if absent:
+        fail(f"the template lists files it does not have: {', '.join(absent)}")
+    lock = manifest.format_lock(manifest.Lock(None, entries))
+    (REPO_ROOT / manifest.LOCK).write_text(lock, encoding="utf-8")
+    print(f"  wrote {manifest.LOCK} ({len(entries)} files)")
+
+
 def main() -> int:
     confirm_layout()
+    remove_root_only_files()
 
     print("==> Promoting _core/ contents to repo root")
     promote_core()
@@ -195,15 +238,20 @@ def main() -> int:
     print("==> Filling the repository's name from its origin")
     fill_repo_placeholders()
 
+    print("==> Recording the template files")
+    write_template_lock()
+
     print()
     print("==> Template promoted. Next steps:")
     print("    1. A Python package: pip install -r setup-requirements.txt && python3 personalize.py")
     print("    2. Fill in the stack stubs in Taskfile.yml (setup / lint / test / build / run);")
-    print("       CI runs task setup before task ci, so setup installs the dependencies")
-    print("       — or keep them in a separate Taskfile.local.yml")
-    print("    3. Add your version files to .tooling/bump-targets.yaml targets")
-    print("    4. task doctor        (= toolchain preflight)")
-    print("    5. task init:github   (= optional: apply post-template GitHub settings)")
+    print("       ci:repo is your part of task ci")
+    print("    3. CI installs nothing by itself: add your tools and dependencies to")
+    print("       .github/actions/setup/action.yml")
+    print("    4. Add your version files to .tooling/repo/bump-targets.yaml targets")
+    print("    5. task doctor        (= toolchain preflight)")
+    print("    6. task init:github   (= optional: apply post-template GitHub settings)")
+    print("    Commit .tooling/repo/template-lock.txt with the rest")
     return 0
 
 
