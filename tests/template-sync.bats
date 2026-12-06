@@ -35,7 +35,9 @@ shipped_paths() { grep -vE '^(#|!|\?|$)' "${TEMPLATE}/_core/.tooling/template/pa
     [ -x .githooks/pre-commit ]
     [ -f .github/actions/setup/action.yml ]
     [ ! -e README.md ]
-    [[ "$output" == *"--pathspec-from-file="* ]] || return 1
+    [[ "$output" == *"git add -- "* ]] || return 1
+    [[ "$output" == *"${SHIPPED}"* ]] || return 1
+    [[ "$output" != *"--pathspec-from-file"* ]] || return 1
 }
 
 @test "an old version of a template file is updated, one the template never had stops the sync" {
@@ -81,6 +83,7 @@ shipped_paths() { grep -vE '^(#|!|\?|$)' "${TEMPLATE}/_core/.tooling/template/pa
     template_commit_all "newer template"
     sync_into "${TEMPLATE}" "${REPO}"
     [ "$status" -eq 0 ] || { echo "$output"; false; }
+    hint="$output"
     grep -q '# newer' "${SHIPPED}"
     [ -f .tooling/local-ci/new.sh ]
     [ ! -e .tooling/runners/run_scripts.py ]
@@ -89,7 +92,7 @@ shipped_paths() { grep -vE '^(#|!|\?|$)' "${TEMPLATE}/_core/.tooling/template/pa
     run git status --porcelain
     [[ "$output" == *"D .tooling/runners/run_scripts.py"* ]] || return 1
     # the printed command commits what the sync touched, removal included
-    git add -A --pathspec-from-file=.git/template-sync.pathspec
+    bash -c "$(printf '%s\n' "$hint" | sed -n '/^  git add -- /,/^  git commit /p' | sed '$d')"
     run git status --porcelain
     [[ "$output" != *"??"* ]] || return 1
 }
