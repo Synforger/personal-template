@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 # A failed test makes bats 1.14 wait out the whole time limit, so the files that fail here run under a limit of 1.
 # Tests for the bats runner (_core/.tooling/runners/run_bats.py and shards.py): files in parallel, files that run
-# alone, a test past the limit that runs again by itself, what a run prints, the shards of a run and the seconds it
-# writes.
+# alone, a test past the limit that runs again by itself, what a run prints, the shards of a run, the seconds it
+# writes, and the count of files at a time it takes from the machine's load line and the claims of other runs.
 
 load helpers
 
@@ -11,6 +11,11 @@ setup() {
     mkdir -p "${TESTS}"
     cd "${BATS_TEST_TMPDIR}" || return 1
     RUN=(python3 "${RUNNERS}/run_bats.py")
+}
+
+# cpu_count — the machine's CPUs, as the runner counts them.
+cpu_count() {
+    python3 -c 'import os; print(os.cpu_count())'
 }
 
 # write_meeting — two files that each wait for the other to start, so they pass only when they run at the same time.
@@ -89,7 +94,7 @@ write_crowded() {
     run bash -c "printf '%s\n' 'test-select: kind=part areas=x/contracts.txt files=1' '${TESTS}/one.bats' 'note: why' 'not-selected: 4' \
         | python3 '${RUNNERS}/run_bats.py' --limit 5 --selection -"
     [ "$status" -eq 0 ]
-    [ "${lines[0]}" = "test-select: kind=part areas=x/contracts.txt files=1" ]
+    [ "${lines[0]}" = "test-select: kind=part areas=x/contracts.txt files=1 parallel=$(cpu_count)" ]
     [[ "$output" == *"note: why"* ]]
     [[ "$output" == *"bats: kind=part files=1 not-selected=4 red=0"* ]]
     [[ "$output" == *"===== slowest 10 durations ====="* ]]
@@ -209,4 +214,111 @@ ran_files() {
     grep -qx 'suite/kept.bats 3.0' seconds.txt
     ! grep -q '99.0' seconds.txt
     ! grep -qvE '^suite/[a-z]+\.bats [0-9]+\.[0-9]$' seconds.txt
+}
+
+# --- the count of files at a time: the machine's load line and the claims of other runs ----------------------------
+
+# use_platform [state] — a platform folder of this test, with a load line in <state> when one is named.
+use_platform() {
+    export AGENT_PLATFORM_ROOT="${BATS_TEST_TMPDIR}/platform"
+    CLAIMS="${AGENT_PLATFORM_ROOT}/state/platform/heavy-claims"
+    mkdir -p "${CLAIMS}"
+    if [ -n "${1:-}" ]; then
+        printf '{"at": "2026-12-07T19:00:00+09:00", "cores": 8, "load1": 13.2, "pressure": 1, "state": "%s"}\n' "$1" \
+            > "${AGENT_PLATFORM_ROOT}/state/platform/load-line.json"
+    fi
+}
+
+# write_claim <pid> <parallel> — the claim of another run.
+write_claim() {
+    printf '{"pid": %s, "parallel": %s, "started": "2026-12-07T19:00:00+09:00", "cwd": "/"}\n' "$1" "$2" \
+        > "${CLAIMS}/$1.json"
+}
+
+# run_selected [runner flags] — run suite/one.bats through a selection, as `task ci` runs the selector's output.
+run_selected() {
+    run bash -c "printf '%s\n' 'test-select: kind=all areas=- files=1' '${TESTS}/one.bats' \
+        | python3 '${RUNNERS}/run_bats.py' --limit 5 --selection - $*"
+}
+
+@test "on a narrow or stop load line a run takes one file at a time, and the selection's line names the count" {
+    write_bats "${TESTS}/one.bats" true
+    for state in narrow stop; do
+        use_platform "${state}"
+        run_selected
+        [ "$status" -eq 0 ] || { echo "$output"; false; }
+        [ "${lines[0]}" = "test-select: kind=all areas=- files=1 parallel=1" ] || { echo "${state}: ${output}"; false; }
+        [[ "$output" == *"bats: kind=all files=1 not-selected=0 red=0 again-by-itself=0 jobs=1 "* ]]
+    done
+    use_platform under
+    run_selected
+    [ "${lines[0]}" = "test-select: kind=all areas=- files=1 parallel=$(cpu_count)" ] || { echo "$output"; false; }
+}
+
+@test "a run takes what the CPUs leave after the live claims of other runs, never below 1, and removes a gone run's claim" {
+    write_bats "${TESTS}/one.bats" true
+    use_platform
+    local cores live gone
+    cores="$(cpu_count)"
+    sleep 30 &
+    live=$!
+    true &
+    gone=$!
+    wait "${gone}"
+    write_claim "${live}" 1
+    write_claim "${gone}" "${cores}"
+    run_selected
+    local left=$(( cores > 1 ? cores - 1 : 1 ))
+    [ "${lines[0]}" = "test-select: kind=all areas=- files=1 parallel=${left}" ] || { echo "$output"; kill "${live}"; false; }
+    [ ! -e "${CLAIMS}/${gone}.json" ]
+    write_claim "${live}" "$(( cores + 3 ))"
+    run_selected
+    kill "${live}"
+    [ "${lines[0]}" = "test-select: kind=all areas=- files=1 parallel=1" ] || { echo "$output"; false; }
+    [ "$(cd "${CLAIMS}" && ls)" = "${live}.json" ]
+}
+
+@test "two runs that start together do not both take the cores the other took" {
+    write_bats "${TESTS}/one.bats" "sleep 2"
+    use_platform
+    local cores live
+    cores="$(cpu_count)"
+    sleep 30 &
+    live=$!
+    # Another run holds all the cores but 2, so the two left go to one run and the other runs one file.
+    [ "${cores}" -le 2 ] || write_claim "${live}" "$(( cores - 2 ))"
+    local runs=()
+    for name in first second; do
+        printf '%s\n' 'test-select: kind=all areas=- files=1' "${TESTS}/one.bats" \
+            | python3 "${RUNNERS}/run_bats.py" --limit 5 --selection - > "${BATS_TEST_TMPDIR}/${name}.out" 2>&1 &
+        runs+=("$!")
+    done
+    wait "${runs[@]}"
+    kill "${live}"
+    local taken
+    taken="$(cd "${BATS_TEST_TMPDIR}" && sed -n 's/^test-select: .* parallel=\([0-9]*\)$/\1/p' first.out second.out \
+        | sort -n | tr '\n' ' ')"
+    [ "${taken}" = "1 $(( cores < 2 ? 1 : 2 )) " ] || { echo "taken: ${taken}"; cat "${BATS_TEST_TMPDIR}"/*.out; false; }
+}
+
+@test "a machine without a platform folder runs as many files at a time as it has CPUs, and so does one with no line or claim" {
+    write_bats "${TESTS}/one.bats" true
+    run_selected
+    [ "$status" -eq 0 ]
+    [ "${lines[0]}" = "test-select: kind=all areas=- files=1 parallel=$(cpu_count)" ] || { echo "$output"; false; }
+    [ ! -e "${BATS_TEST_TMPDIR}/platform" ]
+    use_platform
+    run_selected
+    [ "${lines[0]}" = "test-select: kind=all areas=- files=1 parallel=$(cpu_count)" ] || { echo "$output"; false; }
+}
+
+@test "--jobs N runs N at a time on a stop line and claims N while the run lasts, and the claim is gone when it ends" {
+    use_platform stop
+    write_bats "${TESTS}/one.bats" "cat '${CLAIMS}'/*.json > '${BATS_TEST_TMPDIR}/seen'"
+    run_selected --jobs 3
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    [ "${lines[0]}" = "test-select: kind=all areas=- files=1 parallel=3" ]
+    [[ "$output" == *" jobs=3 "* ]]
+    grep -q '"parallel": 3' "${BATS_TEST_TMPDIR}/seen"
+    [ -z "$(cd "${CLAIMS}" && ls)" ]
 }

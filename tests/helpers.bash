@@ -5,6 +5,9 @@
 # mutated and the suite runs identically anywhere.
 
 TEMPLATE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# A runner on a machine with a platform folder claims cores in it and reads its load line; the suite runs as CI
+# does, without one, and a test that tries the claims names a folder of its own.
+unset AGENT_PLATFORM_ROOT
 
 # mk_derived_repo — create a minimal post-init repo layout and cd into it.
 mk_derived_repo() {
