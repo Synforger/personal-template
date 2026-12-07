@@ -28,6 +28,7 @@
 .tooling/local-ci/version-bump.sh
 .tooling/runners/bats_file.py
 .tooling/runners/change_source.py
+.tooling/runners/ci_seconds.py
 .tooling/runners/run_bats.py
 .tooling/runners/run_scripts.py
 .tooling/runners/select_rules.py
