@@ -17,7 +17,8 @@ slowest tests (in pytest's `--durations` form).
 With a shard `k/N` the files (after the selection) are split into N shards of about the same weight, and only the k-th
 runs: a CI job each. A file weighs its seconds in `.tooling/repo/test-seconds.txt`, or the count of its tests when that
 file does not name it (shards.py). `--write-seconds <file>` writes each file's seconds of the run into that file, beside
-the lines of the files that did not run; a repository runs it on its own machine and commits the file.
+the lines of the files that did not run; a repository runs it on its own machine and commits the file, or writes it
+from the headers of a CI run's files with ci_seconds.py.
 Exit codes: 0 green, 1 red, 2 a command line, selection, shard or seconds file this cannot use, 69 `bats` or
 `timeout` (`gtimeout` on a Mac) is not installed.
 """
@@ -108,16 +109,17 @@ def take_shard(files: list[str], shard: shards.Shard, root: Path) -> list[str]:
 
 def write_seconds(target: Path, previous: dict[str, float], results: list[bats_file.FileResult], root: Path) -> None:
     """Write each file's seconds of this run over the previous lines, dropping lines of files no longer there."""
-    seconds = {path: value for path, value in previous.items() if (root / path).is_file()}
-    seconds.update({repo_path(result.path, root): result.seconds for result in results})
+    current = {repo_path(result.path, root): result.seconds for result in results}
+    seconds = shards.merge_seconds(previous, current, lambda path: (root / path).is_file())
     target.write_text(shards.format_seconds(seconds), encoding="utf-8")
     print(f"bats: wrote the seconds of {len(results)} files to {target}")
 
 
-def print_file(result: bats_file.FileResult, note: str, print_lock: threading.Lock) -> None:
-    """Print one file's whole output under a header, so files that ran beside each other do not interleave."""
+def print_file(result: bats_file.FileResult, print_lock: threading.Lock, *, is_again: bool = False) -> None:
+    """Print one file's whole output under its header, so files that ran beside each other do not interleave."""
     with print_lock:
-        print(f"===== {result.path} ({result.seconds:.1f}s){note} =====\n{result.output}", end="", flush=True)
+        print(f"{shards.file_header(result.path, result.seconds, is_again=is_again)}\n{result.output}", end="",
+              flush=True)
 
 
 def print_slowest(results: list[bats_file.FileResult]) -> None:
@@ -137,7 +139,7 @@ def run_all(files: list[str], alone: tuple[str, ...], jobs: int, environment: di
 
     def run_and_print(path: str) -> bats_file.FileResult:
         result = bats_file.run_file(path, environment, bats_options)
-        print_file(result, "", print_lock)
+        print_file(result, print_lock)
         return result
 
     with ThreadPoolExecutor(max_workers=jobs) as pool:
@@ -151,7 +153,7 @@ def run_all(files: list[str], alone: tuple[str, ...], jobs: int, environment: di
             print(f"===== {result.path}: past the limit beside other files ({names}); again by itself =====",
                   flush=True)
             results[index] = bats_file.run_file(result.path, environment, bats_options)
-            print_file(results[index], " again by itself", print_lock)
+            print_file(results[index], print_lock, is_again=True)
     return results, rerun_count
 
 
