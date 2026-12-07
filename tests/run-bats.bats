@@ -95,8 +95,9 @@ write_crowded() {
 }
 
 @test "a selection of no file runs nothing, needs no bats, and is green" {
+    mkdir -p "${BATS_TEST_TMPDIR}/empty"
     run bash -c "printf '%s\n' 'test-select: kind=none areas=- files=0' 'not-selected: 4' \
-        | env PATH=/usr/bin:/bin $(command -v python3) '${RUNNERS}/run_bats.py' --limit 5 --selection -"
+        | env PATH='${BATS_TEST_TMPDIR}/empty' $(command -v python3) '${RUNNERS}/run_bats.py' --limit 5 --selection -"
     [ "$status" -eq 0 ]
     [[ "$output" == *"bats: kind=none files=0 not-selected=4 red=0"* ]]
 }
@@ -111,12 +112,13 @@ write_crowded() {
     write_bats "${TESTS}/one.bats" true
     local python
     python="$(command -v python3)"
-    run env PATH=/usr/bin:/bin "${python}" "${RUNNERS}/run_bats.py" --limit 5 "${TESTS}"
+    # PATH holds only folders made here: Linux keeps bats and timeout in /usr/bin, so /usr/bin:/bin hides neither.
+    mkdir -p "${BATS_TEST_TMPDIR}/empty" "${BATS_TEST_TMPDIR}/bin"
+    run env PATH="${BATS_TEST_TMPDIR}/empty" "${python}" "${RUNNERS}/run_bats.py" --limit 5 "${TESTS}"
     [ "$status" -eq 69 ]
     [[ "$output" == "run_bats: bats is not installed"* ]]
-    mkdir -p "${BATS_TEST_TMPDIR}/bin"
     ln -s "$(command -v bats)" "${BATS_TEST_TMPDIR}/bin/bats"
-    run env PATH="${BATS_TEST_TMPDIR}/bin:/usr/bin:/bin" "${python}" "${RUNNERS}/run_bats.py" --limit 5 "${TESTS}"
+    run env PATH="${BATS_TEST_TMPDIR}/bin" "${python}" "${RUNNERS}/run_bats.py" --limit 5 "${TESTS}"
     [ "$status" -eq 69 ]
     [[ "$output" == "run_bats: timeout is not installed"* ]]
 }
