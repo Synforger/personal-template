@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # A failed test makes bats 1.14 wait out the whole time limit, so the files that fail here run under a limit of 1.
-# Tests for the bats runner (_core/.tooling/runners/run_bats.py): files in parallel, files that run alone, a test
-# past the limit that runs again by itself, and what a run prints.
+# Tests for the bats runner (_core/.tooling/runners/run_bats.py and shards.py): files in parallel, files that run
+# alone, a test past the limit that runs again by itself, what a run prints, the shards of a run and the seconds it
+# writes.
 
 load helpers
 
@@ -121,4 +122,91 @@ write_crowded() {
     run env PATH="${BATS_TEST_TMPDIR}/bin" "${python}" "${RUNNERS}/run_bats.py" --limit 5 "${TESTS}"
     [ "$status" -eq 69 ]
     [[ "$output" == "run_bats: timeout is not installed"* ]]
+}
+
+# write_tests <path> <count> — a bats file with <count> tests that pass.
+write_tests() {
+    mkdir -p "$(dirname "$1")"
+    { echo '#!/usr/bin/env bats'; for number in $(seq "$2"); do printf '@test "t%s" {\n    true\n}\n' "${number}"; done; } > "$1"
+}
+
+# ran_files — the files a run printed a header for, one on each line, sorted.
+ran_files() {
+    grep '^===== suite/' <<<"$output" | cut -d' ' -f2 | sort
+}
+
+@test "the shards of a run hold every file once, the same files split the same way, and the line names the shard" {
+    for number in $(seq 10); do write_tests "${TESTS}/f${number}.bats" "$(( number % 4 + 1 ))"; done
+    : > "${BATS_TEST_TMPDIR}/all-shards"
+    for shard in 1/3 2/3 3/3; do
+        run "${RUN[@]}" --limit 5 --shard "${shard}" suite
+        [ "$status" -eq 0 ] || { echo "$output"; false; }
+        [[ "$output" == *"bats: kind=all shard=${shard} files="* ]] || { echo "$output"; false; }
+        [[ "$output" == *"bats: shard=${shard} runs "*" of 10 files, weight "* ]] || { echo "$output"; false; }
+        ran_files >> "${BATS_TEST_TMPDIR}/all-shards"
+        ran_files > "${BATS_TEST_TMPDIR}/shard-${shard%/*}"
+    done
+    [ "$(sort "${BATS_TEST_TMPDIR}/all-shards")" = "$(cd "${BATS_TEST_TMPDIR}" && find suite -name '*.bats' | sort)" ]
+    [ -z "$(sort "${BATS_TEST_TMPDIR}/all-shards" | uniq -d)" ]
+    TEST_SHARD=2/3 run "${RUN[@]}" --limit 5 suite
+    [ "$(ran_files)" = "$(cat "${BATS_TEST_TMPDIR}/shard-2")" ]
+    run "${RUN[@]}" --limit 5 suite
+    [[ "$output" == *"bats: kind=all files=10 "* ]]
+    [[ "$output" != *"shard="* ]]
+}
+
+@test "a file weighs its seconds in test-seconds.txt, and the count of its tests when no line names it" {
+    for name in a b c; do write_tests "${TESTS}/${name}.bats" 1; done
+    write_tests "${TESTS}/d.bats" 3
+    run "${RUN[@]}" --limit 5 --shard 1/2 suite
+    [ "$(ran_files | tr '\n' ' ')" = "suite/d.bats " ] || { echo "$output"; false; }
+    [[ "$output" == *"runs 1 of 4 files, weight 3.0 of 6.0"* ]]
+    mkdir -p .tooling/repo
+    printf '%s\n' '# seconds of one run' '' 'suite/a.bats 10.5' > .tooling/repo/test-seconds.txt
+    run "${RUN[@]}" --limit 5 --shard 1/2 suite
+    [ "$(ran_files | tr '\n' ' ')" = "suite/a.bats " ] || { echo "$output"; false; }
+    [[ "$output" == *"runs 1 of 4 files, weight 10.5 of 15.5"* ]]
+}
+
+@test "a shard that is not k/N, a k outside 1 to N and a seconds file of another shape stop with exit 2 and one line" {
+    write_tests "${TESTS}/one.bats" 1
+    for shard in x 3 0/3 4/3 1/0 "1 / 2"; do
+        run "${RUN[@]}" --limit 5 --shard "${shard}" suite
+        [ "$status" -eq 2 ] || { echo "${shard}: ${output}"; false; }
+        [ "${#lines[@]}" -eq 1 ] && [[ "${lines[0]}" == "run_bats: the shard "* ]] || { echo "${shard}: ${output}"; false; }
+    done
+    TEST_SHARD=5/4 run "${RUN[@]}" --limit 5 suite
+    [ "$status" -eq 2 ]
+    mkdir -p .tooling/repo
+    echo 'suite/one.bats fast' > .tooling/repo/test-seconds.txt
+    run "${RUN[@]}" --limit 5 --shard 1/1 suite
+    [ "$status" -eq 2 ]
+    [[ "$output" == "run_bats: .tooling/repo/test-seconds.txt:1: not \`<path> <seconds>\`"* ]]
+}
+
+@test "a file declared alone takes its place in a shard by its weight and runs by itself in that shard" {
+    mkdir -p .tooling/repo
+    echo "alone | suite/alone.bats" > .tooling/repo/test-select.txt
+    printf '%s\n' 'suite/crowd.bats 5' 'suite/other.bats 5' 'suite/alone.bats 1' > .tooling/repo/test-seconds.txt
+    write_bats "${TESTS}/crowd.bats" "touch '${BATS_TEST_TMPDIR}/busy'; sleep 1; rm '${BATS_TEST_TMPDIR}/busy'"
+    write_bats "${TESTS}/other.bats" true
+    write_bats "${TESTS}/alone.bats" "[ ! -e '${BATS_TEST_TMPDIR}/busy' ]"
+    run "${RUN[@]}" --limit 3 --jobs 4 --shard 1/2 suite
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    [ "$(ran_files | tr '\n' ' ')" = "suite/alone.bats suite/crowd.bats " ]
+    [ "$(grep '^===== suite/' <<<"$output" | tail -1 | cut -d' ' -f2)" = "suite/alone.bats" ]
+}
+
+@test "--write-seconds writes a sorted line of <path> <seconds> for each file run, keeps the files not run and drops the gone" {
+    write_tests "${TESTS}/b.bats" 1
+    write_tests "${TESTS}/a.bats" 2
+    write_tests "${TESTS}/kept.bats" 1
+    printf '%s\n' 'suite/kept.bats 3.0' 'suite/gone.bats 9.0' 'suite/a.bats 99.0' > seconds.txt
+    run "${RUN[@]}" --limit 5 --write-seconds seconds.txt suite/a.bats suite/b.bats
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    [[ "$output" == *"bats: wrote the seconds of 2 files to seconds.txt"* ]]
+    [ "$(cut -d' ' -f1 seconds.txt | tr '\n' ' ')" = "suite/a.bats suite/b.bats suite/kept.bats " ] || { cat seconds.txt; false; }
+    grep -qx 'suite/kept.bats 3.0' seconds.txt
+    ! grep -q '99.0' seconds.txt
+    ! grep -qvE '^suite/[a-z]+\.bats [0-9]+\.[0-9]$' seconds.txt
 }
