@@ -22,16 +22,20 @@ shards_output() {
     cat output
 }
 
-@test "without a choice the gates are one shard, and a repository's ci_shards is the count of jobs" {
-    [ "$(shards_output)" = $'ci_shards=1\nshards=[1]' ]
+@test "without a choice the gates are one job with no shard, and a repository's ci_shards is the count of jobs" {
+    [ "$(shards_output)" = 'shards=[""]' ]
     echo '# nothing chosen' > .tooling/repo/repo-choices.yaml
-    [ "$(shards_output)" = $'ci_shards=1\nshards=[1]' ]
+    [ "$(shards_output)" = 'shards=[""]' ]
+    echo 'ci_shards: 1' > .tooling/repo/repo-choices.yaml
+    [ "$(shards_output)" = 'shards=[""]' ]
     for line in 'ci_shards: 3' 'ci_shards: "3"  # the guard suite' $'ci_shards: \'3\'\r'; do
         printf '%s\n' "${line}" > .tooling/repo/repo-choices.yaml
-        [ "$(shards_output)" = $'ci_shards=3\nshards=[1,2,3]' ] || { echo "${line}: $(shards_output)"; false; }
+        [ "$(shards_output)" = 'shards=["1/3","2/3","3/3"]' ] || { echo "${line}: $(shards_output)"; false; }
     done
     echo 'ci_shards: 20' > .tooling/repo/repo-choices.yaml
-    [ "$(shards_output)" = $'ci_shards=20\nshards=[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20]' ]
+    expected='shards=["1/20"' shard=1
+    while [ "${shard}" -lt 20 ]; do shard=$((shard + 1)); expected="${expected},\"${shard}/20\""; done
+    [ "$(shards_output)" = "${expected}]" ]
 }
 
 @test "a ci_shards that is no whole number from 1 to 20 stops the run" {
@@ -47,7 +51,13 @@ shards_output() {
 @test "each job runs its shard: a matrix of the shards that does not stop the others, named gates when there is one" {
     grep -qF 'shard: ${{ fromJSON(needs.choices.outputs.shards) }}' "${CI_YML}"
     grep -qE '^      fail-fast: false$' "${CI_YML}"
-    grep -qF "name: \${{ needs.choices.outputs.ci_shards == '1' && 'gates' || format('gates ({0}/{1})', matrix.shard, needs.choices.outputs.ci_shards) }}" "${CI_YML}"
-    grep -qF "TEST_SHARD: \${{ needs.choices.outputs.ci_shards != '1' && format('{0}/{1}', matrix.shard, needs.choices.outputs.ci_shards) || '' }}" "${CI_YML}"
+    grep -qF 'TEST_SHARD: ${{ matrix.shard }}' "${CI_YML}"
     [ "$(grep -c 'run: task ci$' "${CI_YML}")" -eq 1 ]
+}
+
+@test "the gates job's name is literal, so a skipped run shows gates and not the expression" {
+    # Actions evaluates `if` before the matrix and leaves the name of a skipped job unevaluated; a literal name gets
+    # the matrix value added in brackets, `gates (k/N)`, and an empty value adds nothing.
+    names="$(awk '/^  gates:$/ { job = 1; next } job && /^  [^ ]/ { exit } job && /^    name:/' "${CI_YML}")"
+    [ "${names}" = '    name: gates' ] || { echo "${names}"; false; }
 }
