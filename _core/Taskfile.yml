@@ -49,6 +49,18 @@ tasks:
     cmds:
       - echo "task lint is a stub — define your stack's linter"
 
+  # `test:unit` runs only the tests a change needs when it hands the selector's output to the runner (bats shown;
+  # what the selection promises is in CONTRIBUTING.md, "Running only the tests a change needs"):
+  #
+  #   cmds:
+  #     - python3 .tooling/runners/select_tests.py | python3 .tooling/runners/run_bats.py --limit 6 --selection -
+  #
+  # A stack that is not bats hands the list of test files to its own command, and runs nothing for an empty list:
+  #
+  #   cmds:
+  #     - |
+  #       files="$(python3 .tooling/runners/select_tests.py --files)"
+  #       if [ -n "$files" ]; then pytest $files; fi
   test:unit:
     desc: Run unit tests (stub)
     cmds:

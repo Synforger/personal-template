@@ -89,3 +89,65 @@ first_sync() {
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     commit_all "take the template"
 }
+
+# --- repositories of the test-selection tests ------------------------------------------
+# A repository of two areas, with its own origin, built under $BATS_TEST_TMPDIR.
+
+RUNNERS="${TEMPLATE_ROOT}/_core/.tooling/runners"
+
+# install_selection_tools — put the shipped runners, the contract checker and the template's declaration into the
+# current repository, the paths a derived repository has them at.
+install_selection_tools() {
+    mkdir -p .tooling/runners .tooling/local-ci .tooling/repo
+    cp "${RUNNERS}"/*.py .tooling/runners/
+    cp "${TEMPLATE_ROOT}/_core/.tooling/local-ci/check_test_contracts.py" .tooling/local-ci/
+    cp "${TEMPLATE_ROOT}/_core/.tooling/repo/test-select.txt" .tooling/repo/
+}
+
+# write_bats <path> <body> — a bats file with one test whose body is <body>.
+write_bats() {
+    mkdir -p "$(dirname "$1")"
+    printf '#!/usr/bin/env bats\n@test "%s" {\n    %s\n}\n' "$(basename "$1" .bats)" "$2" > "$1"
+}
+
+# publish_and_branch — commit the current repository as the base branch, push it to a new origin, and start a
+# feature branch.
+publish_and_branch() {
+    local origin="${BATS_TEST_TMPDIR}/origin-$$-${RANDOM}.git"
+    git init -q --bare -b develop "${origin}"
+    commit_all "base"
+    git remote add origin "${origin}"
+    git push -q origin develop
+    git checkout -q -b feature/work
+}
+
+# mk_select_repo — two areas, `app` and `lib`, each with two or one passing bats files; cd into it on a feature branch.
+mk_select_repo() {
+    export_identity
+    REPO="${BATS_TEST_TMPDIR}/repo"
+    mkdir -p "${REPO}"
+    cd "${REPO}" || return 1
+    git init -q -b develop .
+    git config core.hooksPath /dev/null
+    install_selection_tools
+    printf '%s\n' 'app/contracts.txt | app | app/tests/*.bats' 'lib/contracts.txt | lib | lib/tests/*.bats' \
+        > .tooling/repo/test-areas.txt
+    mkdir -p app lib docs src tests
+    printf '# table\n' > app/contracts.txt
+    printf '# table\n' > lib/contracts.txt
+    write_bats app/tests/a.bats true
+    write_bats app/tests/b.bats true
+    write_bats lib/tests/c.bats true
+    echo 'x = 1' > app/main.py
+    echo 'y = 1' > lib/core.py
+    echo '# readme' > README.md
+    echo '# guide' > docs/guide.md
+    echo 'z = 1' > src/app.py
+    echo 'setup() { :; }' > tests/helpers.bash
+    publish_and_branch
+}
+
+# select_report [args...] — run the selector in the current repository; the report is in $output.
+select_report() {
+    run python3 .tooling/runners/select_tests.py "$@"
+}
