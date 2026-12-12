@@ -27,6 +27,11 @@ tasks:
       - python3 _core/.tooling/local-ci/check_test_contracts.py --root .
       - task: test:template
 
+  audit:
+    desc: The dependency, secret and anonymity audit of this repository itself (the same script a new repository gets) — `AUDIT_REPORT_DIR` leaves a report of each section
+    cmds:
+      - bash _core/.tooling/local-ci/audit.sh
+
   test:template:
     desc: Run the template's own bats suite, each test under a time limit, naming the slowest 10 (brew install bats-core)
     cmds:
