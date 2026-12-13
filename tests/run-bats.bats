@@ -402,32 +402,41 @@ record_seconds() {
 # write_late <path> — three noted tests, the second past the limit the first time it runs.
 write_late() {
     write_noted "$1" t1 t2 t3
-    awk -v mark="${BATS_TEST_TMPDIR}/late" '{ print }
+    awk -v mark="${BATS_TEST_TMPDIR}/late-${1##*/}" '{ print }
         /^@test "t2"/ { print "    [ -e \"" mark "\" ] || { touch \"" mark "\"; sleep 10; }" }' "$1" > "$1.new"
     mv "$1.new" "$1"
 }
 
-@test "a test past the limit runs again by itself and no other test with it, in a split file and in an unsplit one" {
+@test "a test past the limit in a split file runs again by itself and no other test with it" {
     write_late "${TESTS}/late.bats"
     record_seconds suite/late.bats 60
-    for line in 30 0; do
-        rm -f "${BATS_TEST_TMPDIR}/noted" "${BATS_TEST_TMPDIR}/late"
-        run "${RUN[@]}" --limit 2 --jobs 2 --split-over "${line}" suite
-        [ "$status" -eq 0 ] || { echo "$output"; false; }
-        [[ "$output" == *"red=0 again-by-itself=1"* ]] || { echo "$output"; false; }
-        [[ "$output" == *"===== suite/late.bats ("*"s) again by itself ====="* ]] || { echo "$output"; false; }
-        # The first run of t2 is stopped before it notes itself.
-        [ "$(noted_tests late.bats)" = "test_t1 test_t2 test_t3 " ] || { echo "${line}: ${output}"; false; }
+    run "${RUN[@]}" --limit 2 --jobs 2 suite
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    [[ "$output" == *"red=0 again-by-itself=1"* ]] || { echo "$output"; false; }
+    [[ "$output" == *"===== suite/late.bats ("*"s) again by itself ====="* ]] || { echo "$output"; false; }
+    # The first run of t2 is stopped before it notes itself.
+    [ "$(noted_tests late.bats)" = "test_t1 test_t2 test_t3 " ] || { echo "$output"; false; }
+}
+
+@test "a file that is not split (short, unrecorded or whole) runs again as a whole when a test is past the limit" {
+    for name in short unrecorded whole; do write_late "${TESTS}/${name}.bats"; done
+    record_seconds suite/short.bats 20 suite/whole.bats 60
+    echo 'whole | suite/whole.bats' > .tooling/repo/test-select.txt
+    run "${RUN[@]}" --limit 2 --jobs 3 suite
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    [[ "$output" == *"red=0 again-by-itself=3"* ]] || { echo "$output"; false; }
+    for name in short unrecorded whole; do
+        [ "$(noted_tests "${name}.bats")" = "test_t1 test_t1 test_t2 test_t3 test_t3 " ] || { echo "$output"; false; }
     done
 }
 
-@test "a whole file with a test past the limit runs again as a whole" {
-    write_late "${TESTS}/late.bats"
-    mkdir -p .tooling/repo
-    echo 'whole | suite/late.bats' > .tooling/repo/test-select.txt
+@test "a file declared alone is not split, so a test past the limit runs its whole file again" {
+    write_late "${TESTS}/alone.bats"
+    record_seconds suite/alone.bats 60
+    echo 'alone | suite/alone.bats' > .tooling/repo/test-select.txt
     run "${RUN[@]}" --limit 2 suite
     [ "$status" -eq 0 ] || { echo "$output"; false; }
-    [ "$(noted_tests late.bats)" = "test_t1 test_t1 test_t2 test_t3 test_t3 " ] || { echo "$output"; false; }
+    [ "$(noted_tests alone.bats)" = "test_t1 test_t1 test_t2 test_t3 test_t3 " ] || { echo "$output"; false; }
 }
 
 # --- the count of files at a time: the machine's load line and the claims of other runs ----------------------------
