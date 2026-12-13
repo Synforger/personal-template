@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # Tests for what the shipped ci.yml does after a push to the base branch: it follows the repository's base_branch,
-# runs every test, and is not cancelled by the next push.
+# runs every test or, by the repository's choice, the tests the push's changes need, and is not cancelled by the next push.
 
 CI_YML="${BATS_TEST_DIRNAME}/../_core/.github/workflows/ci.yml"
 
@@ -9,17 +9,20 @@ setup() {
     mkdir -p .tooling/repo
 }
 
-# base_output — run the step of ci.yml that reads the base branch, in the shell Actions uses, and print what it hands on.
-base_output() {
-    awk '/^        id: base$/ { step = 1; next }
+# step_output <step id> — run the step of ci.yml with that id, in the shell Actions uses, and print what it hands on.
+step_output() {
+    awk -v id="        id: $1" '$0 == id { step = 1; next }
          step && /^        run: \|$/ { body = 1; next }
          body && /^          / { print substr($0, 11); next }
-         body { exit }' "${CI_YML}" > read-base.sh
-    [ -s read-base.sh ] || return 1
+         body { exit }' "${CI_YML}" > read-step.sh
+    [ -s read-step.sh ] || return 1
     : > output
-    GITHUB_OUTPUT="${PWD}/output" bash -eo pipefail read-base.sh || return 1
+    GITHUB_OUTPUT="${PWD}/output" bash -eo pipefail read-step.sh || return 1
     cat output
 }
+
+base_output() { step_output base; }
+push_select_output() { step_output push_select; }
 
 @test "the base branch a push follows is the repository's base_branch, develop without one" {
     [ "$(base_output)" = "base_branch=develop" ]
@@ -35,9 +38,35 @@ base_output() {
     done
 }
 
-@test "a push runs the gates on the base branch only, with every test selected, and is never cancelled" {
+@test "a push runs the gates on the base branch only, with every test selected without a choice, and is never cancelled" {
     grep -qE '^  push:$' "${CI_YML}"
     grep -qF "(github.event_name != 'push' || github.ref_name == needs.choices.outputs.base_branch)" "${CI_YML}"
-    grep -qF "TEST_SELECT: \${{ github.event_name == 'push' && 'all' || '' }}" "${CI_YML}"
+    grep -qF "TEST_SELECT: \${{ github.event_name == 'push' && needs.choices.outputs.push_select == 'all' && 'all' || '' }}" "${CI_YML}"
     grep -qF "cancel-in-progress: \${{ github.event_name != 'push' }}" "${CI_YML}"
+}
+
+@test "what a push selects is all without a ci_push_select line, and diff or all as the repository writes it" {
+    [ "$(push_select_output)" = "push_select=all" ]
+    printf '%s\n' 'ci_runner: macos-latest' > .tooling/repo/repo-choices.yaml
+    [ "$(push_select_output)" = "push_select=all" ]
+    for line in 'ci_push_select: diff' 'ci_push_select: "diff"  # the push'"'"'s own changes' $'ci_push_select: \'diff\'\r'; do
+        printf '%s\n' "${line}" > .tooling/repo/repo-choices.yaml
+        [ "$(push_select_output)" = "push_select=diff" ] || { echo "${line}: $(push_select_output)"; false; }
+    done
+    printf '%s\n' 'ci_push_select: all' > .tooling/repo/repo-choices.yaml
+    [ "$(push_select_output)" = "push_select=all" ]
+}
+
+@test "a ci_push_select that is neither diff nor all stops the run" {
+    for line in 'ci_push_select:' 'ci_push_select: sometimes' 'ci_push_select: diff all' $'ci_push_select: diff\nci_push_select: all'; do
+        printf '%s\n' "${line}" > .tooling/repo/repo-choices.yaml
+        run push_select_output
+        [ "$status" -ne 0 ]
+        [[ "$output" == *"ci_push_select is not diff or all"* ]] || { echo "${line}: ${output}"; false; }
+    done
+}
+
+@test "with diff a push sets no TEST_SELECT and hands the commit before the push to the selection as TEST_BASE" {
+    grep -qF "TEST_BASE: \${{ github.event_name == 'push' && needs.choices.outputs.push_select == 'diff' && github.event.before || '' }}" "${CI_YML}"
+    grep -qF "push_select: \${{ steps.push_select.outputs.push_select }}" "${CI_YML}"
 }

@@ -99,6 +99,45 @@ setup() {
     [ "${lines[0]}" = "test-select: kind=all areas=app/contracts.txt,lib/contracts.txt files=3" ]
 }
 
+@test "TEST_BASE names the commit a change is read from, with no fetch and whatever the base branch is" {
+    echo 'x = 2' > app/main.py
+    git add app/main.py
+    commit_all "app change"
+    echo 'y = 2' > lib/core.py
+    git add lib/core.py
+    commit_all "lib change"
+    select_report
+    [ "${lines[0]}" = "test-select: kind=all areas=app/contracts.txt,lib/contracts.txt files=3" ]
+    git remote set-url origin "${BATS_TEST_TMPDIR}/no-such-origin.git"
+    TEST_BASE="$(git rev-parse HEAD~1)" select_report
+    [ "$status" -eq 0 ]
+    [ "${lines[0]}" = "test-select: kind=part areas=lib/contracts.txt files=1" ]
+    [[ "$output" != *"note:"* ]]
+    TEST_BASE="$(git rev-parse HEAD)" select_report
+    [ "${lines[0]}" = "test-select: kind=none areas=- files=0" ]
+    TEST_BASE="$(git rev-parse HEAD~1)" select_report --line
+    [ "$output" = "test-select: kind=part areas=lib/contracts.txt files=1" ]
+}
+
+@test "a TEST_BASE that is all zeros or that this clone does not hold selects every test and says why" {
+    echo 'more' >> README.md
+    TEST_BASE=0000000000000000000000000000000000000000 select_report
+    [ "$status" -eq 0 ]
+    [ "${lines[0]}" = "test-select: kind=all areas=app/contracts.txt,lib/contracts.txt files=3" ]
+    [[ "$output" == *"note: the run starts from no commit"* ]]
+    TEST_BASE=1234567890123456789012345678901234567890 select_report
+    [ "${lines[0]}" = "test-select: kind=all areas=app/contracts.txt,lib/contracts.txt files=3" ]
+    [[ "$output" == *"note: no commit 1234567890123456789012345678901234567890 here"* ]]
+}
+
+@test "without TEST_BASE, or with it empty, the change is read against the base branch as before, and TEST_SELECT=all wins over it" {
+    echo 'more' >> README.md
+    TEST_BASE= select_report
+    [ "${lines[0]}" = "test-select: kind=none areas=- files=0" ]
+    TEST_BASE="$(git rev-parse HEAD)" TEST_SELECT=all select_report
+    [ "${lines[0]}" = "test-select: kind=all areas=app/contracts.txt,lib/contracts.txt files=3" ]
+}
+
 @test "an input declared for an area makes a change there run that area" {
     mkdir -p shared
     echo 'v = 1' > shared/util.py
