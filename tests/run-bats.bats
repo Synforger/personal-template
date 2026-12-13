@@ -6,6 +6,9 @@
 
 load helpers
 
+# The limit of a run whose files must meet: far past the time a loaded machine takes to start a file.
+MEETING_LIMIT=60
+
 setup() {
     TESTS="${BATS_TEST_TMPDIR}/suite"
     mkdir -p "${TESTS}"
@@ -19,39 +22,49 @@ cpu_count() {
 }
 
 # write_meeting — two files that each wait for the other to start, so they pass only when they run at the same time.
+# The wait has no count of its own: only the limit ends it, so a file left waiting is past the limit, never just failed.
 write_meeting() {
     local own other
     for own in a b; do
         other=$([ "${own}" = a ] && echo b || echo a)
         write_bats "${TESTS}/meet-${own}.bats" "touch '${BATS_TEST_TMPDIR}/${own}'
-    for _ in \$(seq 15); do if [ -e '${BATS_TEST_TMPDIR}/${other}' ]; then return 0; fi; sleep 0.1; done
-    return 1"
+    until [ -e '${BATS_TEST_TMPDIR}/${other}' ]; do sleep 0.1; done"
     done
 }
 
-@test "files run at the same time: two files that wait for each other pass together, and with one job the first is run again" {
+@test "files run at the same time: two files that wait for each other pass together" {
     write_meeting
-    run "${RUN[@]}" --limit 1 --jobs 2 "${TESTS}"
+    run "${RUN[@]}" --limit "${MEETING_LIMIT}" --jobs 2 "${TESTS}"
     [ "$status" -eq 0 ]
     [[ "$output" == *"bats: kind=all files=2 not-selected=0 red=0 again-by-itself=0 jobs=2"* ]]
-    rm -f "${BATS_TEST_TMPDIR}/a" "${BATS_TEST_TMPDIR}/b"
+}
+
+@test "with one job two files that wait for each other do not meet: the first is past the limit and is run again" {
+    write_meeting
     run "${RUN[@]}" --limit 1 --jobs 1 "${TESTS}"
     [[ "$output" == *"again-by-itself=1 jobs=1"* ]]
 }
 
-@test "a parallel run is green and red as a serial run is, naming the same red file" {
+# run_green_and_red <jobs> — a run of one green file and one red file, which must be red and name only the red one.
+run_green_and_red() {
     write_bats "${TESTS}/good.bats" true
     write_bats "${TESTS}/bad.bats" false
-    run "${RUN[@]}" --limit 1 --jobs 1 "${TESTS}"
-    serial_status="${status}"
-    [[ "$output" == *"bats: red: ${TESTS}/bad.bats"* ]]
-    [[ "$output" != *"bats: red: ${TESTS}/good.bats"* ]]
-    run "${RUN[@]}" --limit 1 --jobs 4 "${TESTS}"
-    [ "${status}" -eq "${serial_status}" ]
-    [ "$status" -eq 1 ]
-    [[ "$output" == *"bats: red: ${TESTS}/bad.bats"* ]]
-    [[ "$output" != *"bats: red: ${TESTS}/good.bats"* ]]
-    rm "${TESTS}/bad.bats"
+    run "${RUN[@]}" --limit 1 --jobs "$1" "${TESTS}"
+    [ "$status" -eq 1 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"bats: red: ${TESTS}/bad.bats"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"bats: red: ${TESTS}/good.bats"* ]] || { echo "$output"; return 1; }
+}
+
+@test "a serial run is red on a red file and names only that file" {
+    run_green_and_red 1
+}
+
+@test "a parallel run is red on a red file and names only that file, as a serial run does" {
+    run_green_and_red 4
+}
+
+@test "a run of the default count of files at a time is green when every file is" {
+    write_bats "${TESTS}/good.bats" true
     run "${RUN[@]}" --limit 1 "${TESTS}"
     [ "$status" -eq 0 ]
 }
@@ -66,10 +79,14 @@ write_meeting() {
     [ "$(grep -n '^===== suite/' <<<"$output" | tail -1 | cut -d: -f2 | cut -d' ' -f2)" = "suite/alone.bats" ]
 }
 
-# A test that is past the limit only while another file is running.
+# A test that is past the limit only while another file is running. The other file stays until this one has seen it.
 write_crowded() {
-    write_bats "${TESTS}/crowd.bats" "touch '${BATS_TEST_TMPDIR}/busy'; sleep 1.2; rm '${BATS_TEST_TMPDIR}/busy'"
-    write_bats "${TESTS}/crowded.bats" "sleep 0.3; if [ -e '${BATS_TEST_TMPDIR}/busy' ]; then sleep 10; fi"
+    local busy="${BATS_TEST_TMPDIR}/busy" seen="${BATS_TEST_TMPDIR}/seen" gone="${BATS_TEST_TMPDIR}/gone"
+    write_bats "${TESTS}/crowd.bats" "touch '${busy}'
+    until [ -e '${seen}' ]; do sleep 0.1; done
+    rm '${busy}'; touch '${gone}'"
+    write_bats "${TESTS}/crowded.bats" "until [ -e '${busy}' ] || [ -e '${gone}' ]; do sleep 0.1; done
+    if [ -e '${busy}' ]; then touch '${seen}'; sleep 10; fi"
 }
 
 @test "a test past the limit beside other files runs again by itself, and is green when it is quick alone" {
@@ -80,13 +97,20 @@ write_crowded() {
     [[ "$output" == *"red=0 again-by-itself=1"* ]]
 }
 
-@test "a test that is past the limit by itself too is red, and a test that fails is not run again" {
+@test "a test that is past the limit by itself too is red" {
     write_bats "${TESTS}/slow.bats" "sleep 10"
+    run "${RUN[@]}" --limit 1 --jobs 2 "${TESTS}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"red=1 again-by-itself=1"* ]]
+    [[ "$output" == *"bats: red: ${TESTS}/slow.bats"* ]]
+}
+
+@test "a test that fails is red and is not run again" {
     write_bats "${TESTS}/bad.bats" false
     run "${RUN[@]}" --limit 1 --jobs 2 "${TESTS}"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"red=2 again-by-itself=1"* ]]
-    [[ "$output" == *"bats: red: ${TESTS}/slow.bats"* ]]
+    [[ "$output" == *"red=1 again-by-itself=0"* ]]
+    [[ "$output" == *"bats: red: ${TESTS}/bad.bats"* ]]
 }
 
 @test "a selection from the selector is run, with its line, its notes and the count of files not run" {
@@ -140,32 +164,60 @@ ran_files() {
     grep '^===== suite/' <<<"$output" | cut -d' ' -f2 | sort
 }
 
-@test "the shards of a run hold every file once, the same files split the same way, and the line names the shard" {
-    for number in $(seq 10); do write_tests "${TESTS}/f${number}.bats" "$(( number % 4 + 1 ))"; done
+# write_uneven_files — six files of one or two tests each: more files than shards, of unequal weight.
+write_uneven_files() {
+    local number
+    for number in $(seq 6); do write_tests "${TESTS}/f${number}.bats" "$(( number % 2 + 1 ))"; done
+}
+
+@test "the shards of a run hold every file once, and the line names the shard" {
+    write_uneven_files
     : > "${BATS_TEST_TMPDIR}/all-shards"
     for shard in 1/3 2/3 3/3; do
         run "${RUN[@]}" --limit 5 --shard "${shard}" suite
         [ "$status" -eq 0 ] || { echo "$output"; false; }
         [[ "$output" == *"bats: kind=all shard=${shard} files="* ]] || { echo "$output"; false; }
-        [[ "$output" == *"bats: shard=${shard} runs "*" of 10 files, weight "* ]] || { echo "$output"; false; }
+        [[ "$output" == *"bats: shard=${shard} runs "*" of 6 files, weight "* ]] || { echo "$output"; false; }
         ran_files >> "${BATS_TEST_TMPDIR}/all-shards"
-        ran_files > "${BATS_TEST_TMPDIR}/shard-${shard%/*}"
     done
     [ "$(sort "${BATS_TEST_TMPDIR}/all-shards")" = "$(cd "${BATS_TEST_TMPDIR}" && find suite -name '*.bats' | sort)" ]
     [ -z "$(sort "${BATS_TEST_TMPDIR}/all-shards" | uniq -d)" ]
+}
+
+@test "the same files split the same way, with the shard from --shard or from TEST_SHARD" {
+    write_uneven_files
+    run "${RUN[@]}" --limit 5 --shard 2/3 suite
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    local first
+    first="$(ran_files)"
+    [ -n "${first}" ]
     TEST_SHARD=2/3 run "${RUN[@]}" --limit 5 suite
-    [ "$(ran_files)" = "$(cat "${BATS_TEST_TMPDIR}/shard-2")" ]
+    [ "$(ran_files)" = "${first}" ]
+}
+
+@test "a run with no shard runs every file, and its line names no shard" {
+    write_uneven_files
     run "${RUN[@]}" --limit 5 suite
-    [[ "$output" == *"bats: kind=all files=10 "* ]]
+    [[ "$output" == *"bats: kind=all files=6 "* ]]
     [[ "$output" != *"shard="* ]]
 }
 
-@test "a file weighs its seconds in test-seconds.txt, and the count of its tests when no line names it" {
+# write_weighed_files — three files of one test and d.bats of three.
+write_weighed_files() {
+    local name
     for name in a b c; do write_tests "${TESTS}/${name}.bats" 1; done
     write_tests "${TESTS}/d.bats" 3
+}
+
+@test "a file weighs the count of its tests when there is no test-seconds.txt" {
+    write_weighed_files
     run "${RUN[@]}" --limit 5 --shard 1/2 suite
     [ "$(ran_files | tr '\n' ' ')" = "suite/d.bats " ] || { echo "$output"; false; }
     [[ "$output" == *"runs 1 of 4 files, weight 3.0 of 6.0"* ]]
+}
+
+@test "a file weighs its seconds in test-seconds.txt, and the count of its tests when no line names it" {
+    write_weighed_files
     mkdir -p .tooling/repo
     printf '%s\n' '# seconds of one run' '' 'suite/a.bats 10.5' > .tooling/repo/test-seconds.txt
     run "${RUN[@]}" --limit 5 --shard 1/2 suite
@@ -279,7 +331,9 @@ run_selected() {
 }
 
 @test "two runs that start together do not both take the cores the other took" {
-    write_bats "${TESTS}/one.bats" "sleep 2"
+    # The file of each run waits for the file of the other, so both runs hold their claim at the same time.
+    write_bats "${TESTS}/one.bats" "touch '${BATS_TEST_TMPDIR}/running-'\$\$
+    until set -- '${BATS_TEST_TMPDIR}'/running-*; [ \$# -ge 2 ]; do sleep 0.1; done"
     use_platform
     local cores live
     cores="$(cpu_count)"
