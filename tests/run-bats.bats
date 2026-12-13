@@ -45,19 +45,26 @@ write_meeting() {
     [[ "$output" == *"again-by-itself=1 jobs=1"* ]]
 }
 
-@test "a parallel run is green and red as a serial run is, naming the same red file" {
+# run_green_and_red <jobs> — a run of one green file and one red file, which must be red and name only the red one.
+run_green_and_red() {
     write_bats "${TESTS}/good.bats" true
     write_bats "${TESTS}/bad.bats" false
-    run "${RUN[@]}" --limit 1 --jobs 1 "${TESTS}"
-    serial_status="${status}"
-    [[ "$output" == *"bats: red: ${TESTS}/bad.bats"* ]]
-    [[ "$output" != *"bats: red: ${TESTS}/good.bats"* ]]
-    run "${RUN[@]}" --limit 1 --jobs 4 "${TESTS}"
-    [ "${status}" -eq "${serial_status}" ]
-    [ "$status" -eq 1 ]
-    [[ "$output" == *"bats: red: ${TESTS}/bad.bats"* ]]
-    [[ "$output" != *"bats: red: ${TESTS}/good.bats"* ]]
-    rm "${TESTS}/bad.bats"
+    run "${RUN[@]}" --limit 1 --jobs "$1" "${TESTS}"
+    [ "$status" -eq 1 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"bats: red: ${TESTS}/bad.bats"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"bats: red: ${TESTS}/good.bats"* ]] || { echo "$output"; return 1; }
+}
+
+@test "a serial run is red on a red file and names only that file" {
+    run_green_and_red 1
+}
+
+@test "a parallel run is red on a red file and names only that file, as a serial run does" {
+    run_green_and_red 4
+}
+
+@test "a run of the default count of files at a time is green when every file is" {
+    write_bats "${TESTS}/good.bats" true
     run "${RUN[@]}" --limit 1 "${TESTS}"
     [ "$status" -eq 0 ]
 }
@@ -90,13 +97,20 @@ write_crowded() {
     [[ "$output" == *"red=0 again-by-itself=1"* ]]
 }
 
-@test "a test that is past the limit by itself too is red, and a test that fails is not run again" {
+@test "a test that is past the limit by itself too is red" {
     write_bats "${TESTS}/slow.bats" "sleep 10"
+    run "${RUN[@]}" --limit 1 --jobs 2 "${TESTS}"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"red=1 again-by-itself=1"* ]]
+    [[ "$output" == *"bats: red: ${TESTS}/slow.bats"* ]]
+}
+
+@test "a test that fails is red and is not run again" {
     write_bats "${TESTS}/bad.bats" false
     run "${RUN[@]}" --limit 1 --jobs 2 "${TESTS}"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"red=2 again-by-itself=1"* ]]
-    [[ "$output" == *"bats: red: ${TESTS}/slow.bats"* ]]
+    [[ "$output" == *"red=1 again-by-itself=0"* ]]
+    [[ "$output" == *"bats: red: ${TESTS}/bad.bats"* ]]
 }
 
 @test "a selection from the selector is run, with its line, its notes and the count of files not run" {
@@ -150,32 +164,60 @@ ran_files() {
     grep '^===== suite/' <<<"$output" | cut -d' ' -f2 | sort
 }
 
-@test "the shards of a run hold every file once, the same files split the same way, and the line names the shard" {
-    for number in $(seq 10); do write_tests "${TESTS}/f${number}.bats" "$(( number % 4 + 1 ))"; done
+# write_uneven_files — six files of one or two tests each: more files than shards, of unequal weight.
+write_uneven_files() {
+    local number
+    for number in $(seq 6); do write_tests "${TESTS}/f${number}.bats" "$(( number % 2 + 1 ))"; done
+}
+
+@test "the shards of a run hold every file once, and the line names the shard" {
+    write_uneven_files
     : > "${BATS_TEST_TMPDIR}/all-shards"
     for shard in 1/3 2/3 3/3; do
         run "${RUN[@]}" --limit 5 --shard "${shard}" suite
         [ "$status" -eq 0 ] || { echo "$output"; false; }
         [[ "$output" == *"bats: kind=all shard=${shard} files="* ]] || { echo "$output"; false; }
-        [[ "$output" == *"bats: shard=${shard} runs "*" of 10 files, weight "* ]] || { echo "$output"; false; }
+        [[ "$output" == *"bats: shard=${shard} runs "*" of 6 files, weight "* ]] || { echo "$output"; false; }
         ran_files >> "${BATS_TEST_TMPDIR}/all-shards"
-        ran_files > "${BATS_TEST_TMPDIR}/shard-${shard%/*}"
     done
     [ "$(sort "${BATS_TEST_TMPDIR}/all-shards")" = "$(cd "${BATS_TEST_TMPDIR}" && find suite -name '*.bats' | sort)" ]
     [ -z "$(sort "${BATS_TEST_TMPDIR}/all-shards" | uniq -d)" ]
+}
+
+@test "the same files split the same way, with the shard from --shard or from TEST_SHARD" {
+    write_uneven_files
+    run "${RUN[@]}" --limit 5 --shard 2/3 suite
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    local first
+    first="$(ran_files)"
+    [ -n "${first}" ]
     TEST_SHARD=2/3 run "${RUN[@]}" --limit 5 suite
-    [ "$(ran_files)" = "$(cat "${BATS_TEST_TMPDIR}/shard-2")" ]
+    [ "$(ran_files)" = "${first}" ]
+}
+
+@test "a run with no shard runs every file, and its line names no shard" {
+    write_uneven_files
     run "${RUN[@]}" --limit 5 suite
-    [[ "$output" == *"bats: kind=all files=10 "* ]]
+    [[ "$output" == *"bats: kind=all files=6 "* ]]
     [[ "$output" != *"shard="* ]]
 }
 
-@test "a file weighs its seconds in test-seconds.txt, and the count of its tests when no line names it" {
+# write_weighed_files — three files of one test and d.bats of three.
+write_weighed_files() {
+    local name
     for name in a b c; do write_tests "${TESTS}/${name}.bats" 1; done
     write_tests "${TESTS}/d.bats" 3
+}
+
+@test "a file weighs the count of its tests when there is no test-seconds.txt" {
+    write_weighed_files
     run "${RUN[@]}" --limit 5 --shard 1/2 suite
     [ "$(ran_files | tr '\n' ' ')" = "suite/d.bats " ] || { echo "$output"; false; }
     [[ "$output" == *"runs 1 of 4 files, weight 3.0 of 6.0"* ]]
+}
+
+@test "a file weighs its seconds in test-seconds.txt, and the count of its tests when no line names it" {
+    write_weighed_files
     mkdir -p .tooling/repo
     printf '%s\n' '# seconds of one run' '' 'suite/a.bats 10.5' > .tooling/repo/test-seconds.txt
     run "${RUN[@]}" --limit 5 --shard 1/2 suite
