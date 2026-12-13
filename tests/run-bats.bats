@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 # A failed test makes bats 1.14 wait out the whole time limit, so the files that fail here run under a limit of 1.
 # Tests for the bats runner (_core/.tooling/runners/run_bats.py and shards.py): files in parallel, files that run
-# alone, a test past the limit that runs again by itself, what a run prints, the shards of a run, the seconds it
-# writes, and the count of files at a time it takes from the machine's load line and the claims of other runs.
+# alone, long files split into groups of their tests, a test past the limit that runs again by itself, what a run
+# prints, the shards of a run, the seconds it writes, and the count of files at a time it takes from the machine's load line and the claims of other runs.
 
 load helpers
 
@@ -266,6 +266,168 @@ write_weighed_files() {
     grep -qx 'suite/kept.bats 3.0' seconds.txt
     ! grep -q '99.0' seconds.txt
     ! grep -qvE '^suite/[a-z]+\.bats [0-9]+\.[0-9]$' seconds.txt
+}
+
+# --- a long file split into groups of its tests --------------------------------------------------------------------
+
+# write_noted <path> <test name>... — a bats file whose tests each note their process, file and name in the log.
+# A name is written between the quotes of its `@test` line as it is given.
+write_noted() {
+    local path="$1" name
+    shift
+    mkdir -p "$(dirname "${path}")"
+    {
+        echo '#!/usr/bin/env bats'
+        printf 'note() { echo "${BATS_RUN_TMPDIR} ${BATS_TEST_FILENAME##*/} ${BATS_TEST_NAME}" >> "%s"; }\n' \
+            "${BATS_TEST_TMPDIR}/noted"
+        for name in "$@"; do printf '@test "%s" {\n    note\n}\n' "${name}"; done
+    } > "${path}"
+}
+
+# processes <file name> — the count of bats processes that ran tests of the file.
+processes() {
+    awk -v file="$1" '$2 == file { print $1 }' "${BATS_TEST_TMPDIR}/noted" | sort -u | wc -l | tr -d ' '
+}
+
+# noted_tests <file name> — the tests of the file that ran, one for each run, sorted, on one line.
+noted_tests() {
+    awk -v file="$1" '$2 == file { print $3 }' "${BATS_TEST_TMPDIR}/noted" | sort | tr '\n' ' '
+}
+
+# record_seconds <path> <seconds>... — the repository's seconds file with these lines.
+record_seconds() {
+    mkdir -p .tooling/repo
+    printf '%s %s\n' "$@" > .tooling/repo/test-seconds.txt
+}
+
+@test "a file over the line runs as groups of its tests, each a bats process of its own, under one header" {
+    write_noted "${TESTS}/long.bats" t1 t2 t3 t4 t5
+    record_seconds suite/long.bats 65
+    run "${RUN[@]}" --limit 5 --jobs 3 suite
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    [ "$(processes long.bats)" = 3 ]
+    [ "$(noted_tests long.bats)" = "test_t1 test_t2 test_t3 test_t4 test_t5 " ]
+    [ "$(grep -c '^===== suite/long.bats (' <<<"$output")" = 1 ]
+    for group in 1 2 3; do [[ "$output" == *"----- suite/long.bats [${group}/3] ("* ]] || { echo "$output"; false; }; done
+    [[ "$output" == *"bats: kind=all files=1 "* ]]
+    rm "${BATS_TEST_TMPDIR}/noted"
+    run "${RUN[@]}" --limit 5 --split-over 20 suite
+    [ "$(processes long.bats)" = 4 ] || { echo "$output"; false; }
+    rm "${BATS_TEST_TMPDIR}/noted"
+    run "${RUN[@]}" --limit 5 --split-over 0 suite
+    [ "$(processes long.bats)" = 1 ] || { echo "$output"; false; }
+    run "${RUN[@]}" --limit 5 --split-over -1 suite
+    [ "$status" -eq 2 ]
+}
+
+@test "a file that is alone, whole, without recorded seconds or with a test no @test line names is not split" {
+    write_noted "${TESTS}/alone.bats" a1 a2 a3
+    write_noted "${TESTS}/whole.bats" w1 w2 w3
+    write_noted "${TESTS}/unrecorded.bats" u1 u2 u3
+    write_noted "${TESTS}/unnamed.bats" n1 n2 n3
+    printf 'unnamed_by_a_line() { # @test\n    note\n}\n' >> "${TESTS}/unnamed.bats"
+    record_seconds suite/alone.bats 90 suite/whole.bats 90 suite/unnamed.bats 90
+    printf '%s\n' 'alone | suite/alone.bats' 'whole | suite/whole.bats' > .tooling/repo/test-select.txt
+    run "${RUN[@]}" --limit 5 --jobs 4 suite
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    for name in alone whole unrecorded unnamed; do
+        [ "$(processes "${name}.bats")" = 1 ] || { echo "${name}: ${output}"; false; }
+    done
+    [[ "$(noted_tests unnamed.bats)" == "test_n1 test_n2 test_n3 test_unnamed"*"line " ]]
+    [[ "$output" != *"----- "* ]]
+}
+
+@test "a group picks its own tests and no other, whatever characters their names hold" {
+    local names=('plain' 'plain longer' 'parens (a|b) [x] {y} z{2} end}' 'dollar \$HOME ^start a$'
+        'quotes \"dq\" `bt` '\''sq'\'' end' 'path/to: a.b * + ? \\ ]' '日本語の名前 (括弧)・' 'a { b')
+    write_noted "${TESTS}/odd.bats" "${names[@]}"
+    printf '%s\n' "@test 'single \$x | y' {" '    note' '}' '@test unquoted name (here) {' '    note' '}' \
+        >> "${TESTS}/odd.bats"
+    record_seconds suite/odd.bats 100
+    run "${RUN[@]}" --limit 5 --jobs 4 --split-over 1 suite
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    local count=$(( ${#names[@]} + 2 ))
+    [ "$(processes odd.bats)" = "${count}" ] || { echo "$output"; false; }
+    [ "$(noted_tests odd.bats | wc -w | tr -d ' ')" = "${count}" ] || { echo "$output"; false; }
+    [ "$(noted_tests odd.bats | tr ' ' '\n' | grep . | uniq | wc -l | tr -d ' ')" = "${count}" ]
+    [[ "$output" != *"the whole file runs"* ]]
+}
+
+# A real file that fools the `@test` lines is particular to one version of bats, so a bats that picks nothing by
+# `--filter` stands in: 1.10 ends such a run green, 1.14 red.
+@test "a split file whose group ran no test it names, with none failing, runs whole" {
+    write_noted "${TESTS}/long.bats" t1 t2 t3
+    record_seconds suite/long.bats 90
+    mkdir -p shim
+    local real code
+    real="$(command -v bats)"
+    for code in 0 1; do
+        printf '%s\n' '#!/usr/bin/env bash' \
+            "for argument in \"\$@\"; do [ \"\$argument\" != --filter ] || { echo 1..0; exit ${code}; }; done" \
+            "exec '${real}' \"\$@\"" > shim/bats
+        chmod +x shim/bats
+        rm -f "${BATS_TEST_TMPDIR}/noted"
+        run env PATH="${BATS_TEST_TMPDIR}/shim:${PATH}" "${RUN[@]}" --limit 5 --jobs 3 suite
+        [ "$status" -eq 0 ] || { echo "$output"; false; }
+        [[ "$output" == *"suite/long.bats: its groups did not run the tests they name; the whole file runs"* ]]
+        [ "$(noted_tests long.bats)" = "test_t1 test_t2 test_t3 " ] || { echo "$output"; false; }
+        [ "$(processes long.bats)" = 1 ]
+    done
+}
+
+@test "a red test in one group makes the file red, and it is not run again" {
+    write_bats "${TESTS}/long.bats" true
+    printf '@test "%s" {\n    %s\n}\n' second true third false >> "${TESTS}/long.bats"
+    record_seconds suite/long.bats 90
+    run "${RUN[@]}" --limit 1 --jobs 3 suite
+    [ "$status" -eq 1 ] || { echo "$output"; false; }
+    [[ "$output" == *"[3/3]"* ]]
+    [[ "$output" == *"red=1 again-by-itself=0"* ]]
+    [[ "$output" == *"bats: red: suite/long.bats"* ]]
+}
+
+@test "--write-seconds writes the sum of a split file's groups" {
+    write_bats "${TESTS}/long.bats" "sleep 1"
+    printf '@test "second" {\n    sleep 1\n}\n' >> "${TESTS}/long.bats"
+    record_seconds suite/long.bats 60
+    run "${RUN[@]}" --limit 5 --jobs 2 --write-seconds seconds.txt suite
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    [[ "$output" == *"[2/2]"* ]]
+    local written
+    written="$(awk '$1 == "suite/long.bats" { print $2 }' seconds.txt)"
+    awk -v written="${written}" 'BEGIN { exit !(written >= 2) }' || { echo "written: ${written}"; false; }
+    [[ "$output" == *"===== suite/long.bats (${written}s) ====="* ]]
+}
+
+# write_late <path> — three noted tests, the second past the limit the first time it runs.
+write_late() {
+    write_noted "$1" t1 t2 t3
+    awk -v mark="${BATS_TEST_TMPDIR}/late" '{ print }
+        /^@test "t2"/ { print "    [ -e \"" mark "\" ] || { touch \"" mark "\"; sleep 10; }" }' "$1" > "$1.new"
+    mv "$1.new" "$1"
+}
+
+@test "a test past the limit runs again by itself and no other test with it, in a split file and in an unsplit one" {
+    write_late "${TESTS}/late.bats"
+    record_seconds suite/late.bats 60
+    for line in 30 0; do
+        rm -f "${BATS_TEST_TMPDIR}/noted" "${BATS_TEST_TMPDIR}/late"
+        run "${RUN[@]}" --limit 2 --jobs 2 --split-over "${line}" suite
+        [ "$status" -eq 0 ] || { echo "$output"; false; }
+        [[ "$output" == *"red=0 again-by-itself=1"* ]] || { echo "$output"; false; }
+        [[ "$output" == *"===== suite/late.bats ("*"s) again by itself ====="* ]] || { echo "$output"; false; }
+        # The first run of t2 is stopped before it notes itself.
+        [ "$(noted_tests late.bats)" = "test_t1 test_t2 test_t3 " ] || { echo "${line}: ${output}"; false; }
+    done
+}
+
+@test "a whole file with a test past the limit runs again as a whole" {
+    write_late "${TESTS}/late.bats"
+    mkdir -p .tooling/repo
+    echo 'whole | suite/late.bats' > .tooling/repo/test-select.txt
+    run "${RUN[@]}" --limit 2 suite
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    [ "$(noted_tests late.bats)" = "test_t1 test_t1 test_t2 test_t3 test_t3 " ] || { echo "$output"; false; }
 }
 
 # --- the count of files at a time: the machine's load line and the claims of other runs ----------------------------
