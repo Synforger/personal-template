@@ -16,13 +16,14 @@ setup() {
     touch pyproject.toml
     cat > "${BATS_TEST_TMPDIR}/bin/pip-licenses" <<'SH'
 #!/bin/sh
+echo "$*" > "${PIP_LICENSES_ARGS}"
 echo '[{"Name": "sounddevice", "Version": "1.0", "License": "MIT", "URL": "https://example.com/a"},
        {"Name": "plain", "Version": "2.0", "License": "BSD", "URL": "UNKNOWN"}]'
 SH
     chmod +x "${BATS_TEST_TMPDIR}/bin/pip-licenses"
 }
 
-generate() { PATH="${BATS_TEST_TMPDIR}/bin:${PATH}" run python3 .tooling/generate/gen_third_party_notices.py; }
+generate() { PIP_LICENSES_ARGS="${BATS_TEST_TMPDIR}/pip-licenses.args" PATH="${BATS_TEST_TMPDIR}/bin:${PATH}" run python3 .tooling/generate/gen_third_party_notices.py; }
 
 rows() { grep '^| python ' THIRD_PARTY_NOTICES.md; }
 
@@ -30,7 +31,7 @@ rows() { grep '^| python ' THIRD_PARTY_NOTICES.md; }
     printf '%s\n' '# bundled libraries' '' 'sounddevice | bundles PortAudio, MIT' > "${NOTES}"
     generate
     [ "$status" -eq 0 ] || { echo "$output"; false; }
-    [ "$(rows)" = "| python | plain | 2.0 | BSD | UNKNOWN |
+    [ "$(rows)" = "| python | plain | 2.0 | BSD |  |
 | python | sounddevice | 1.0 | MIT (bundles PortAudio, MIT) | [link](https://example.com/a) |" ]
     [[ "$output" != *"warning:"* ]] || return 1
 }
@@ -38,7 +39,7 @@ rows() { grep '^| python ' THIRD_PARTY_NOTICES.md; }
 @test "with no notes file the rows are what the tool lists" {
     generate
     [ "$status" -eq 0 ] || { echo "$output"; false; }
-    [ "$(rows)" = "| python | plain | 2.0 | BSD | UNKNOWN |
+    [ "$(rows)" = "| python | plain | 2.0 | BSD |  |
 | python | sounddevice | 1.0 | MIT | [link](https://example.com/a) |" ]
     [[ "$output" != *"warning:"* ]] || return 1
 }
@@ -92,6 +93,9 @@ mk_uv_stand_in() {
 has() { case " $args " in *" $1 "*) return 0 ;; esac; return 1; }
 row() { printf '{"Name": "%s", "Version": "%s", "License": "MIT", "URL": "UNKNOWN"}' "$1" "$2"; }
 args="$*"
+urls='{}'
+[ -n "$PROJECT_URLS" ] && urls="$PROJECT_URLS"
+has --project-urls && { echo "$urls"; exit 0; }
 if [ "$1" = export ]; then
     dev=''
     has --no-default-groups || dev=', {"name": "pytest", "version": "9"}, {"name": "prettytable", "version": "3"}'
@@ -113,15 +117,15 @@ SH
     mk_uv_stand_in
     generate
     [ "$status" -eq 0 ] || { echo "$output"; false; }
-    [ "$(rows | grep -v wcwidth)" = "| python | local-dep | 3 | MIT | UNKNOWN |
-| python | Runtime_Dep | 1.0 | MIT | UNKNOWN |" ] || { rows; false; }
+    [ "$(rows | grep -v wcwidth)" = "| python | local-dep | 3 | MIT |  |
+| python | Runtime_Dep | 1.0 | MIT |  |" ] || { rows; false; }
 }
 
 @test "with a uv lock a dependency that pip-licenses uses too is listed, at the locked version only" {
     mk_uv_stand_in
     generate
     [ "$status" -eq 0 ] || { echo "$output"; false; }
-    [ "$(rows | grep wcwidth)" = "| python | wcwidth | 0.2 | MIT | UNKNOWN |" ] || { rows; false; }
+    [ "$(rows | grep wcwidth)" = "| python | wcwidth | 0.2 | MIT |  |" ] || { rows; false; }
 }
 
 @test "a uv lock that names no run-time dependency is said so, and an unlisted one writes nothing" {
@@ -148,7 +152,7 @@ This project has no run-time dependencies.' ] || { cat THIRD_PARTY_NOTICES.md; f
     printf 'by hand, no final newline  ' >> THIRD_PARTY_NOTICES.md
     printf '%s\r\n' '# Ours' '<!-- generated:start -->' \
         '| lang | package | version | license | source |' '|---|---|---|---|---|' \
-        '| python | plain | 2.0 | BSD | UNKNOWN |' \
+        '| python | plain | 2.0 | BSD |  |' \
         '| python | sounddevice | 1.0 | MIT | [link](https://example.com/a) |' \
         '<!-- generated:end -->' > expected
     printf 'by hand, no final newline  ' >> expected
@@ -186,4 +190,54 @@ re-run the generator and commit the diff.
         [[ "$output" == *"error: THIRD_PARTY_NOTICES.md:${case%%:*}: "* ]] || { echo "${case}: ${output}"; false; }
         cmp before THIRD_PARTY_NOTICES.md
     done
+}
+
+# A package installed in the environment, with the `Project-URL` lines it declares.
+mk_dist() {
+    local name="$1"; shift
+    mkdir -p "${BATS_TEST_TMPDIR}/site/${name}-1.0.dist-info"
+    printf '%s\n' 'Metadata-Version: 2.1' "Name: ${name}" 'Version: 1.0' "$@" \
+        > "${BATS_TEST_TMPDIR}/site/${name}-1.0.dist-info/METADATA"
+}
+
+@test "pip-licenses reads the license a package declares, as it does with a lock" {
+    generate
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    [[ "$(cat "${BATS_TEST_TMPDIR}/pip-licenses.args")" == *"--from=meta"* ]]
+}
+
+@test "a package that pip-licenses gives no URL takes the Project-URL that is Homepage, else Source, else the first, else none" {
+    mk_dist home 'Project-URL: Source, https://example.com/home-source' 'Project-URL: github, https://example.com/home-github' \
+        'Project-URL: HOMEPAGE, https://example.com/home'
+    mk_dist source 'Project-URL: github, https://example.com/source-github' 'Project-URL: Source, https://example.com/source'
+    mk_dist repository 'Project-URL: github, https://example.com/repository-github' 'Project-URL: Repository, https://example.com/repository'
+    mk_dist first 'Project-URL: github, https://example.com/first' 'Project-URL: docs, https://example.com/first-docs'
+    mk_dist bare
+    mk_dist fine 'Project-URL: Homepage, https://example.com/fine-project'
+    cat > "${BATS_TEST_TMPDIR}/bin/pip-licenses" <<'SH'
+#!/bin/sh
+echo '[{"Name": "Home", "Version": "1.0", "License": "MIT", "URL": "UNKNOWN"},
+       {"Name": "source", "Version": "1.0", "License": "MIT", "URL": ""},
+       {"Name": "repository", "Version": "1.0", "License": "MIT", "URL": "UNKNOWN"},
+       {"Name": "first", "Version": "1.0", "License": "MIT", "URL": "UNKNOWN"},
+       {"Name": "bare", "Version": "1.0", "License": "MIT", "URL": "UNKNOWN"},
+       {"Name": "fine", "Version": "1.0", "License": "MIT", "URL": "https://example.com/fine"}]'
+SH
+    PYTHONPATH="${BATS_TEST_TMPDIR}/site" generate
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    [ "$(rows)" = "| python | bare | 1.0 | MIT |  |
+| python | fine | 1.0 | MIT | [link](https://example.com/fine) |
+| python | first | 1.0 | MIT | [link](https://example.com/first) |
+| python | Home | 1.0 | MIT | [link](https://example.com/home) |
+| python | repository | 1.0 | MIT | [link](https://example.com/repository) |
+| python | source | 1.0 | MIT | [link](https://example.com/source) |" ] || { rows; false; }
+    ! grep -q UNKNOWN THIRD_PARTY_NOTICES.md || return 1
+}
+
+@test "with a uv lock a package that pip-licenses gives no URL takes the one read in the same environment" {
+    mk_uv_stand_in
+    PROJECT_URLS='{"runtime-dep": "https://example.com/runtime-dep"}' generate
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    [ "$(rows | grep -v wcwidth)" = "| python | local-dep | 3 | MIT |  |
+| python | Runtime_Dep | 1.0 | MIT | [link](https://example.com/runtime-dep) |" ] || { rows; false; }
 }
