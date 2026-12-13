@@ -38,10 +38,10 @@ push_select_output() { step_output push_select; }
     done
 }
 
-@test "a push runs the gates on the base branch only, with every test selected without a choice, and is never cancelled" {
+@test "a push runs the gates on the base branch only, with every test selected without a choice, and is never cancelled; a run by hand or on a schedule selects every test" {
     grep -qE '^  push:$' "${CI_YML}"
     grep -qF "(github.event_name != 'push' || github.ref_name == needs.choices.outputs.base_branch)" "${CI_YML}"
-    grep -qF "TEST_SELECT: \${{ github.event_name == 'push' && needs.choices.outputs.push_select == 'all' && 'all' || '' }}" "${CI_YML}"
+    grep -qF "TEST_SELECT: \${{ ((github.event_name == 'push' && needs.choices.outputs.push_select == 'all') || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && 'all' || '' }}" "${CI_YML}"
     grep -qF "cancel-in-progress: \${{ github.event_name != 'push' }}" "${CI_YML}"
 }
 
