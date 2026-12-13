@@ -80,6 +80,18 @@ write_sample_log() {
     [[ "$stderr" == *"ci_seconds: gates (1/2): 2 files, 15.0s, 1 red left out"* ]]
 }
 
+@test "a script run_scripts.py names red is left out too" {
+    {
+        log_line 'gates (1/1)' '===== tests/test-a.sh (2.0s) ====='
+        log_line 'gates (1/1)' '===== tests/test-bad.sh (9.0s) ====='
+        log_line 'gates (1/1)' 'scripts: red: tests/test-bad.sh'
+    } > run.log
+    run --separate-stderr "${RUN[@]}" --run 1
+    [ "$status" -eq 0 ]
+    [ "$output" = 'tests/test-a.sh 2.0' ] || { echo "$output"; false; }
+    [[ "$stderr" == *"1 red left out"* ]]
+}
+
 @test "the headers run_bats.py prints are the ones read, and a file it names red is left out" {
     write_bats suite/good.bats true
     write_bats suite/bad.bats false
