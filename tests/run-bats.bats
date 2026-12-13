@@ -6,6 +6,9 @@
 
 load helpers
 
+# The limit of a run whose files must meet: far past the time a loaded machine takes to start a file.
+MEETING_LIMIT=60
+
 setup() {
     TESTS="${BATS_TEST_TMPDIR}/suite"
     mkdir -p "${TESTS}"
@@ -19,22 +22,25 @@ cpu_count() {
 }
 
 # write_meeting — two files that each wait for the other to start, so they pass only when they run at the same time.
+# The wait has no count of its own: only the limit ends it, so a file left waiting is past the limit, never just failed.
 write_meeting() {
     local own other
     for own in a b; do
         other=$([ "${own}" = a ] && echo b || echo a)
         write_bats "${TESTS}/meet-${own}.bats" "touch '${BATS_TEST_TMPDIR}/${own}'
-    for _ in \$(seq 15); do if [ -e '${BATS_TEST_TMPDIR}/${other}' ]; then return 0; fi; sleep 0.1; done
-    return 1"
+    until [ -e '${BATS_TEST_TMPDIR}/${other}' ]; do sleep 0.1; done"
     done
 }
 
-@test "files run at the same time: two files that wait for each other pass together, and with one job the first is run again" {
+@test "files run at the same time: two files that wait for each other pass together" {
     write_meeting
-    run "${RUN[@]}" --limit 1 --jobs 2 "${TESTS}"
+    run "${RUN[@]}" --limit "${MEETING_LIMIT}" --jobs 2 "${TESTS}"
     [ "$status" -eq 0 ]
     [[ "$output" == *"bats: kind=all files=2 not-selected=0 red=0 again-by-itself=0 jobs=2"* ]]
-    rm -f "${BATS_TEST_TMPDIR}/a" "${BATS_TEST_TMPDIR}/b"
+}
+
+@test "with one job two files that wait for each other do not meet: the first is past the limit and is run again" {
+    write_meeting
     run "${RUN[@]}" --limit 1 --jobs 1 "${TESTS}"
     [[ "$output" == *"again-by-itself=1 jobs=1"* ]]
 }
@@ -66,10 +72,14 @@ write_meeting() {
     [ "$(grep -n '^===== suite/' <<<"$output" | tail -1 | cut -d: -f2 | cut -d' ' -f2)" = "suite/alone.bats" ]
 }
 
-# A test that is past the limit only while another file is running.
+# A test that is past the limit only while another file is running. The other file stays until this one has seen it.
 write_crowded() {
-    write_bats "${TESTS}/crowd.bats" "touch '${BATS_TEST_TMPDIR}/busy'; sleep 1.2; rm '${BATS_TEST_TMPDIR}/busy'"
-    write_bats "${TESTS}/crowded.bats" "sleep 0.3; if [ -e '${BATS_TEST_TMPDIR}/busy' ]; then sleep 10; fi"
+    local busy="${BATS_TEST_TMPDIR}/busy" seen="${BATS_TEST_TMPDIR}/seen" gone="${BATS_TEST_TMPDIR}/gone"
+    write_bats "${TESTS}/crowd.bats" "touch '${busy}'
+    until [ -e '${seen}' ]; do sleep 0.1; done
+    rm '${busy}'; touch '${gone}'"
+    write_bats "${TESTS}/crowded.bats" "until [ -e '${busy}' ] || [ -e '${gone}' ]; do sleep 0.1; done
+    if [ -e '${busy}' ]; then touch '${seen}'; sleep 10; fi"
 }
 
 @test "a test past the limit beside other files runs again by itself, and is green when it is quick alone" {
@@ -279,7 +289,9 @@ run_selected() {
 }
 
 @test "two runs that start together do not both take the cores the other took" {
-    write_bats "${TESTS}/one.bats" "sleep 2"
+    # The file of each run waits for the file of the other, so both runs hold their claim at the same time.
+    write_bats "${TESTS}/one.bats" "touch '${BATS_TEST_TMPDIR}/running-'\$\$
+    until set -- '${BATS_TEST_TMPDIR}'/running-*; [ \$# -ge 2 ]; do sleep 0.1; done"
     use_platform
     local cores live
     cores="$(cpu_count)"
