@@ -32,7 +32,8 @@ jobs:
           TASK_VERSION: v3.54.0
           TASK_SHA256: 680859dbb4d881a9c72d4d9a8f510825450849af8567deacd7302c01124416fb
         run: |
-          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --output task.tar.gz \
+          # The release download at times answers 403 for half a minute or more: a fixed wait rides it out where doubling from 1 s gave up after 37 s.
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --retry-delay 30 --output task.tar.gz \
             "https://github.com/go-task/task/releases/download/${TASK_VERSION}/task_linux_amd64.tar.gz"
           echo "${TASK_SHA256}  task.tar.gz" | sha256sum --check -
           sudo tar --extract --gzip --file task.tar.gz --directory /usr/local/bin task
