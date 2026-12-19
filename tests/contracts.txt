@@ -9,6 +9,8 @@
 # the promise. A promise is what shows from outside: what is refused, what passes, what a command writes.
 
 _core/.githooks/pre-commit | tests/branch-guard.bats | The commit hook refuses only a branch whose last part is main or develop, passes a detached HEAD, never runs a branch's name, and then runs the repository's own hook.
+_core/.githooks/pre-commit | tests/commit-gate-checks.bats | The commit hook also runs the contract table, docs-check and lint-versions of `task ci` whose files the repository has, refuses the commit when one fails and names its task, and passes a repository that has none of them.
+_core/.tooling/local-ci/commit_gate_checks.py | tests/commit-gate-checks.bats | The gate script runs every present step, names each failed task with the `task` command that runs it again, and exits 0 when all pass.
 _core/.tooling/template/check_drift.py | tests/check-drift.bats | A template file changed or removed in a repository, an exclusion without a reason, a missing lock and an excluded template task turn the check and the commit hook red.
 _core/.tooling/template/sync.py | tests/template-sync.bats | The sync writes the template's files and the lock, adds a `?` file only when missing, and writes nothing when it would replace a repository's own change.
 .tooling/local-ci/check_paths_list.py | tests/template-sync.bats | Every file of `_core/` is on the shipped list, a shipped file holds no placeholder, and the root's copies equal `_core/`'s.
