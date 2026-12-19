@@ -5,7 +5,8 @@
 The other machine runs the command in its own checkout of the repository at the commit, behind its own gate, so what
 runs is the committed work (not the work tree), and nothing is sent on the standard input. It is used only when `tabs`
 lists `remote-run`, when the repository's origin is a row of the platform's repository list, when HEAD is on a branch
-of `origin` (it has been pushed) and when the label is one `remote-run` takes; otherwise `plan` says in one line why
+of `origin` (it has been pushed), when the command is run from the repository's root (`remote-run` has no folder to
+run in) and when the label is one `remote-run` takes; otherwise `plan` says in one line why
 the command runs here. The machine names are the client's own, in
 `<platform root>/config/claude-pwa-client/config.json` (`machine_name` for this machine, `agent_message_peers` for the
 others); the repositories are the rows of
@@ -90,6 +91,9 @@ def plan(where: str, platform_root: Path, folder: Path, label: str, say: Callabl
     head = _git(folder, "rev-parse", "HEAD")
     if not origin or not head:
         say("this is no repository with an origin")
+        return None
+    if _git(folder, "rev-parse", "--show-prefix"):
+        say("the command runs in a folder of the repository, and remote-run runs at its root")
         return None
     name = repo_name(origin, platform_root)
     if name is None:

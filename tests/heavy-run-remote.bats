@@ -123,6 +123,11 @@ wait_for_lines() {
     git commit -q -m "not pushed"
     run heavy --label e2e --where there -- true
     [[ "$output" == *"runs here: HEAD "*" is not on origin (not pushed)"* ]]
+    mkdir sub
+    cd sub
+    run heavy --label e2e --where there -- true
+    [[ "$output" == *"runs here: the command runs in a folder of the repository"* ]]
+    cd ..
     git remote set-url origin "git@github-alias:Owner/other-repo.git"
     run heavy --label e2e --where there -- true
     [[ "$output" == *"runs here: origin git@github-alias:Owner/other-repo.git is on no row of the repository list"* ]]
