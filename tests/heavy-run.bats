@@ -79,7 +79,7 @@ PYTHON
 }
 
 @test "the claim names the run, the tab and the command's pid while it runs, and is gone after" {
-    run heavy --label test:backend -- sh -c "cat '${CLAIMS}'/*.json; echo; echo \$\$ > '${BATS_TEST_TMPDIR}/pid'"
+    run heavy --label test:backend -- sh -c "for i in \$(seq 50); do grep -qs command_pid '${CLAIMS}'/*.json && break; sleep 0.1; done; cat '${CLAIMS}'/*.json; echo; echo \$\$ > '${BATS_TEST_TMPDIR}/pid'"
     [ "$status" -eq 0 ]
     [[ "$output" == *'"label": "test:backend"'* ]] || { echo "$output"; false; }
     [[ "$output" == *'"sid": "ses_fixture"'* ]]
@@ -89,7 +89,7 @@ PYTHON
 
 @test "a run without a tab's id writes an empty sid" {
     unset PWA_SID
-    run heavy --label build -- sh -c "cat '${CLAIMS}'/*.json"
+    run heavy --label build -- sh -c "for i in \$(seq 50); do grep -qs command_pid '${CLAIMS}'/*.json && break; sleep 0.1; done; cat '${CLAIMS}'/*.json"
     [[ "$output" == *'"sid": ""'* ]] || { echo "$output"; false; }
 }
 
