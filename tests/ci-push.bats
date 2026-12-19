@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # Tests for what the shipped ci.yml does after a push to the base branch: it follows the repository's base_branch,
-# runs every test or, by the repository's choice, the tests the push's changes need, and is not cancelled by the next push.
+# runs the tests the push's changes need or, by the repository's choice, every test, and is not cancelled by the next push.
 
 CI_YML="${BATS_TEST_DIRNAME}/../_core/.github/workflows/ci.yml"
 
@@ -38,17 +38,17 @@ push_select_output() { step_output push_select; }
     done
 }
 
-@test "a push runs the gates on the base branch only, with every test selected without a choice, and is never cancelled; a run by hand or on a schedule selects every test" {
+@test "a push runs the gates on the base branch only, with the tests its changes need selected without a choice, and is never cancelled; a run by hand or on a schedule selects every test" {
     grep -qE '^  push:$' "${CI_YML}"
     grep -qF "(github.event_name != 'push' || github.ref_name == needs.choices.outputs.base_branch)" "${CI_YML}"
     grep -qF "TEST_SELECT: \${{ ((github.event_name == 'push' && needs.choices.outputs.push_select == 'all') || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && 'all' || '' }}" "${CI_YML}"
     grep -qF "cancel-in-progress: \${{ github.event_name != 'push' }}" "${CI_YML}"
 }
 
-@test "what a push selects is all without a ci_push_select line, and diff or all as the repository writes it" {
-    [ "$(push_select_output)" = "push_select=all" ]
+@test "what a push selects is diff without a ci_push_select line, and diff or all as the repository writes it" {
+    [ "$(push_select_output)" = "push_select=diff" ]
     printf '%s\n' 'ci_runner: macos-latest' > .tooling/repo/repo-choices.yaml
-    [ "$(push_select_output)" = "push_select=all" ]
+    [ "$(push_select_output)" = "push_select=diff" ]
     for line in 'ci_push_select: diff' 'ci_push_select: "diff"  # the push'"'"'s own changes' $'ci_push_select: \'diff\'\r'; do
         printf '%s\n' "${line}" > .tooling/repo/repo-choices.yaml
         [ "$(push_select_output)" = "push_select=diff" ] || { echo "${line}: $(push_select_output)"; false; }
@@ -66,7 +66,7 @@ push_select_output() { step_output push_select; }
     done
 }
 
-@test "with diff a push sets no TEST_SELECT and hands the commit before the push to the selection as TEST_BASE" {
+@test "with diff, or without a line, a push sets no TEST_SELECT and hands the commit before the push to the selection as TEST_BASE" {
     grep -qF "TEST_BASE: \${{ github.event_name == 'push' && needs.choices.outputs.push_select == 'diff' && github.event.before || '' }}" "${CI_YML}"
     grep -qF "push_select: \${{ steps.push_select.outputs.push_select }}" "${CI_YML}"
 }
