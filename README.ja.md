@@ -64,7 +64,8 @@ personal-template/
 ├── Taskfile.yml                  # init / ci / test:template (= 派生時に _core/Taskfile.yml で上書き)
 ├── _core/                        # 言語非依存の共通機構 (全派生で root に昇格)
 │   ├── Taskfile.yml              # 派生の Taskfile の雛形 (stub と ci:repo)
-│   ├── .githooks/pre-commit      # branch guard + gitleaks + ずれの検査 + repo の hook (anon baseline は
+│   ├── .githooks/pre-commit      # branch guard + gitleaks + ずれの検査 + `task ci` の軽い頭の段
+│   │                             #   (試験の約束の表・docs-check・版の検査) + repo の hook (anon baseline は
 │   │                             #   guard-dispatcher が AND 実行)
 │   ├── .github/                  # ISSUE_TEMPLATE/ + workflows/ci.yml + actions/setup/
 │   ├── .tooling/                 # Taskfile.yml (共通の task) / template / local-ci / runners /

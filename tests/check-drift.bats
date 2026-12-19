@@ -9,6 +9,9 @@ setup_file() {
     mk_template_clone "${BATS_FILE_TMPDIR}/template"
     mk_target "${BATS_FILE_TMPDIR}/repo"
     python3 "${BATS_FILE_TMPDIR}/template/_core/.tooling/template/sync.py" --into "${BATS_FILE_TMPDIR}/repo"
+    # the declaration `task init` writes into a repository, which the hook's lint-versions step reads
+    mkdir -p "${BATS_FILE_TMPDIR}/repo/.tooling/repo"
+    cp "${TEMPLATE_ROOT}/_core/.tooling/repo/versions.yaml" "${BATS_FILE_TMPDIR}/repo/.tooling/repo/"
     cd "${BATS_FILE_TMPDIR}/repo" && commit_all "take the template"
 }
 
@@ -109,5 +112,7 @@ expect_clean() {
 @test "audit and gen-notices may be excluded and rewritten" {
     sed -i.bak 's/^    flatten: true$/    flatten: true\n    excludes: [audit, gen-notices]/' Taskfile.yml
     printf '  gen-notices:\n    cmds: [echo mine]\n' >> Taskfile.yml
+    # the workflow's README still names `task audit`, which the repository no longer has
+    echo "task audit" > .tooling/repo/docs-check-ignore.txt
     expect_clean
 }

@@ -102,7 +102,8 @@ personal-template/
 ├── Taskfile.yml                 # init / ci / test:template (overwritten by _core/Taskfile.yml on init)
 ├── _core/                       # language-neutral machinery, promoted to root on init
 │   ├── Taskfile.yml             # the derived repo's Taskfile: stubs + ci:repo
-│   ├── .githooks/pre-commit     # branch guard + gitleaks + template drift + the repo's own hook (the
+│   ├── .githooks/pre-commit     # branch guard + gitleaks + template drift + the light first steps of `task ci`
+│   │                            #   (test contracts, docs check, versions) + the repo's own hook (the
 │   │                            #   anon baseline runs in guard-dispatcher, AND-composed)
 │   ├── .github/                 # ISSUE_TEMPLATE/ + workflows/ci.yml + actions/setup/
 │   ├── .tooling/                # Taskfile.yml (common tasks) / template / local-ci / runners /
