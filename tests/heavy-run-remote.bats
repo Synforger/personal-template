@@ -123,15 +123,32 @@ wait_for_lines() {
     git commit -q -m "not pushed"
     run heavy --label e2e --where there -- true
     [[ "$output" == *"runs here: HEAD "*" is not on origin (not pushed)"* ]]
-    mkdir sub
-    cd sub
-    run heavy --label e2e --where there -- true
-    [[ "$output" == *"runs here: the command runs in a folder of the repository"* ]]
-    cd ..
     git remote set-url origin "git@github-alias:Owner/other-repo.git"
     run heavy --label e2e --where there -- true
     [[ "$output" == *"runs here: origin git@github-alias:Owner/other-repo.git is on no row of the repository list"* ]]
     [ ! -e "${FAKE_TABS_LOG}" ]
+}
+
+@test "a command run from a folder under the repository's root goes with --cwd written from the root, and none at the root" {
+    mkdir -p frontend/src
+    cd frontend/src
+    run heavy --label test:frontend --where there -- true
+    [ "$status" -eq 0 ]
+    [ "$(cat "${FAKE_TABS_LOG}")" = "remote-run there --repo some-repo --ref ${HEAD_COMMIT} --label test:frontend --cwd frontend/src -- true" ]
+    cd "${REPO}"
+    : > "${FAKE_TABS_LOG}"
+    run heavy --label test:frontend --where there -- true
+    [[ "$(cat "${FAKE_TABS_LOG}")" != *"--cwd"* ]]
+}
+
+@test "a tabs remote-run that has no --cwd refuses a run from a folder with a 77, and the run is here" {
+    mkdir frontend
+    cd frontend
+    FAKE_TABS_EXIT=77 FAKE_TABS_STDERR="remote-run: 77: unknown option --cwd" \
+        run heavy --label test:frontend --where there -- sh -c 'echo ran-here'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"ran-here"* ]]
+    [[ "$output" == *"heavy_run: test:frontend was not taken by there (77), so it runs here"* ]]
 }
 
 @test "the host in the origin's URL does not matter, only the owner and the repository" {
