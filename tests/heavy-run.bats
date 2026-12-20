@@ -27,8 +27,11 @@ teardown() {
 }
 
 # set_memory <free GB> <level> — what the gate reads as the machine's memory.
+# The reading is put in place whole (a temporary file, then mv): the gate reads it every 0.1 s, and a file caught
+# emptied by `>` reads as no reading at all, which lets the command start without its waiting and entered lines.
 set_memory() {
-    printf '{"free_gb": %s, "level": %s}\n' "$1" "$2" > "${HEAVY_RUN_MEMORY_FILE}"
+    printf '{"free_gb": %s, "level": %s}\n' "$1" "$2" > "${HEAVY_RUN_MEMORY_FILE}.tmp"
+    mv "${HEAVY_RUN_MEMORY_FILE}.tmp" "${HEAVY_RUN_MEMORY_FILE}"
 }
 
 # heavy [args...] — the gate, with short waits. A run left in the background is started as "${HEAVY[@]}", not through
