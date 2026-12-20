@@ -242,3 +242,32 @@ setup() {
     [ "$status" -eq 0 ]
     [ "$output" = "test-select: kind=part areas=app/contracts.txt files=2" ]
 }
+
+@test "an area written from the root is found by its test files and inputs, not by every path" {
+    mkdir -p root-tests
+    printf '# table\n' > root-contracts.txt
+    write_bats root-tests/r.bats true
+    printf '%s\n' 'root-contracts.txt | . | root-tests/*.bats' >> .tooling/repo/test-areas.txt
+    printf '%s\n' 'docs | **/*.md' >> .tooling/repo/test-select.txt
+    commit_all "declare an area written from the root"
+    git push -q origin HEAD:develop
+    echo 'x = 2' > app/main.py
+    select_report
+    [ "${lines[0]}" = "test-select: kind=part areas=app/contracts.txt files=2" ]
+    [[ "$output" != *"root-tests/r.bats"* ]]
+    echo '# more' >> README.md
+    git checkout -q -- app/main.py
+    select_report
+    [ "${lines[0]}" = "test-select: kind=none areas=- files=0" ]
+    echo '# more' >> root-tests/r.bats
+    select_report
+    [ "${lines[0]}" = "test-select: kind=part areas=root-contracts.txt files=1" ]
+    git checkout -q -- root-tests/r.bats
+    echo 'input root-contracts.txt | shared/**' >> .tooling/repo/test-select.txt
+    commit_all "declare the input"
+    git push -q origin HEAD:develop
+    mkdir -p shared
+    echo 'v = 1' > shared/util.py
+    select_report
+    [ "${lines[0]}" = "test-select: kind=part areas=root-contracts.txt files=1" ]
+}
