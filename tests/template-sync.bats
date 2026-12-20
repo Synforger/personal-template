@@ -97,6 +97,35 @@ shipped_paths() { grep -vE '^(#|!|\?|$)' "${TEMPLATE}/_core/.tooling/template/pa
     [[ "$output" != *"??"* ]] || return 1
 }
 
+@test "the sync writes the repository's choices into ci.yml, and the lock holds the file as written" {
+    first_sync
+    cmp .github/workflows/ci.yml "${TEMPLATE}/_core/.github/workflows/ci.yml"
+    take_choices 'ci_runner: macos-latest' 'base_branch: main' 'ci_shards: 2' 'ci_push_select: all'
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    [ "$(choice_lines ci_runner)" = "    runs-on: macos-latest   # choice: ci_runner" ]
+    [ "$(choice_lines ci_shards)" = '        shard: ["1/2","2/2"]   # choice: ci_shards' ]
+    [[ "$(choice_lines base_branch)" == *"|| 'main' == github.ref_name)"* ]]
+    [[ "$(choice_lines ci_push_select)" == *"&& 'all' == 'all')"* ]]
+    grep -qxF "100644 $(git hash-object .github/workflows/ci.yml) .github/workflows/ci.yml" "${LOCK}"
+    sync_into "${TEMPLATE}" "${REPO}"
+    [[ "$output" == *"already up to date"* ]] || { echo "$output"; false; }
+    rm .tooling/repo/repo-choices.yaml
+    sync_into "${TEMPLATE}" "${REPO}"
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    cmp .github/workflows/ci.yml "${TEMPLATE}/_core/.github/workflows/ci.yml"
+}
+
+@test "a newer ci.yml of the template is taken with the repository's choices written into it" {
+    first_sync
+    take_choices 'ci_runner: macos-latest'
+    echo "# newer" >> "${TEMPLATE}/_core/.github/workflows/ci.yml"
+    template_commit_all "newer ci.yml"
+    sync_into "${TEMPLATE}" "${REPO}"
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    [ "$(tail -1 .github/workflows/ci.yml)" = "# newer" ]
+    [ "$(choice_lines ci_runner)" = "    runs-on: macos-latest   # choice: ci_runner" ]
+}
+
 @test "a file the repository keeps as its own is left alone and leaves the lock" {
     first_sync
     echo "# mine" >> "${SHIPPED}"

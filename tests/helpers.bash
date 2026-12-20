@@ -93,6 +93,35 @@ first_sync() {
     commit_all "take the template"
 }
 
+# take_choices <line>... — write the lines as the choices file of the current repository and take the template again,
+# so ci.yml is written with them.
+take_choices() {
+    mkdir -p .tooling/repo
+    printf '%s\n' "$@" > .tooling/repo/repo-choices.yaml
+    sync_into "${TEMPLATE}" "${REPO}"
+}
+
+# choice_lines <key> — the lines of the repository's ci.yml that take the choice of <key>.
+choice_lines() { grep -E "# choice: $1\$" .github/workflows/ci.yml; }
+
+# synced_repo_file — for a setup_file: a template clone and a repository that took it once and committed it.
+synced_repo_file() {
+    export_identity
+    mk_template_clone "${BATS_FILE_TMPDIR}/template"
+    mk_target "${BATS_FILE_TMPDIR}/repo"
+    python3 "${BATS_FILE_TMPDIR}/template/_core/.tooling/template/sync.py" --into "${BATS_FILE_TMPDIR}/repo"
+    (cd "${BATS_FILE_TMPDIR}/repo" && commit_all "take the template")
+}
+
+# synced_repo_setup — for a setup: a copy of that repository as $REPO, entered, and $TEMPLATE to take again.
+synced_repo_setup() {
+    export_identity
+    TEMPLATE="${BATS_FILE_TMPDIR}/template"
+    REPO="${BATS_TEST_TMPDIR}/repo"
+    cp -R "${BATS_FILE_TMPDIR}/repo" "${REPO}"
+    cd "${REPO}"
+}
+
 # --- repositories of the test-selection tests ------------------------------------------
 # A repository of two areas, with its own origin, built under $BATS_TEST_TMPDIR.
 
