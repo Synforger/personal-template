@@ -57,6 +57,36 @@ expect_clean() {
     expect_red ".tooling/local-ci/clean.sh: changed in the index"
 }
 
+@test "choices changed without taking the template again are refused with the command that fixes it, and the sync clears it" {
+    echo 'ci_runner: macos-latest' > .tooling/repo/repo-choices.yaml
+    expect_red ".github/workflows/ci.yml: does not hold the values of .tooling/repo/repo-choices.yaml in the work tree; run \`task template:sync\`"
+    python3 "${BATS_FILE_TMPDIR}/template/_core/.tooling/template/sync.py" --into "${PWD}"
+    expect_clean
+}
+
+@test "staged choices whose ci.yml is not staged with them are refused in the index" {
+    echo 'ci_runner: macos-latest' > .tooling/repo/repo-choices.yaml
+    python3 "${BATS_FILE_TMPDIR}/template/_core/.tooling/template/sync.py" --into "${PWD}"
+    git add .tooling/repo/repo-choices.yaml
+    expect_red "in the index; run \`task template:sync\` and stage what it wrote"
+    git add -A
+    expect_clean
+}
+
+@test "a choice the sync would not accept is refused with its line" {
+    echo 'ci_shards: 21' > .tooling/repo/repo-choices.yaml
+    expect_red ".tooling/repo/repo-choices.yaml: ci_shards is not a whole number from 1 to 20: ci_shards: 21"
+}
+
+@test "a repository that keeps its own ci.yml is not held to its choices" {
+    echo '# mine' >> .github/workflows/ci.yml
+    mkdir -p .tooling/repo
+    echo '!.github/workflows/ci.yml  # runs on a runner of its own' > .tooling/repo/template-paths.txt
+    echo 'ci_runner: macos-latest' > .tooling/repo/repo-choices.yaml
+    git add -A
+    expect_clean
+}
+
 @test "a removed template file and a changed mode are refused" {
     rm .tooling/local-ci/audit.sh
     expect_red ".tooling/local-ci/audit.sh: removed in the work tree"

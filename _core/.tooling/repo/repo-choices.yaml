@@ -6,6 +6,10 @@
 #   base_branch   the branch `task pr:create` opens a pull request against; BASE= overrides it [develop]
 #   ci_shards     how many jobs the gates of .github/workflows/ci.yml run as, a whole number from 1 to 20 [1].
 #                 Each job runs one shard of the selected bats files (CONTRIBUTING.md tells how they are split).
+#   ci_push_select  what a push to the base branch runs: diff, the tests its changes need, or all [diff]
+#
+# `task template:sync` writes ci_runner, base_branch, ci_shards and ci_push_select into .github/workflows/ci.yml, and
+# the drift check is red while the file and ci.yml disagree: run the sync again after changing a line here.
 
 ci_runner: "ubuntu-latest"
 base_branch: "develop"
