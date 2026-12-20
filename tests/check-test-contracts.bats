@@ -89,3 +89,15 @@ check() { run python3 "${CHECK}" --root .; }
     check
     [ "$status" -eq 0 ]
 }
+
+@test "a ? before a guarded path lets it be missing, and the row's test file is still named" {
+    printf '%s\n' '?src/gone.py | tests/deep/test_b.py | Gone holds where it is.' >> tests/contracts.txt
+    check
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    [[ "$output" == *"tests/contracts.txt: 2 of 2 test files named by 3 rows"* ]] || return 1
+    printf '%s\n' '?src/gone.py | tests/test_gone.py | Gone holds.' >> tests/contracts.txt
+    check
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"no such test file: tests/test_gone.py"* ]] || return 1
+    [[ "$output" != *"the guarded path is not there"* ]] || return 1
+}
