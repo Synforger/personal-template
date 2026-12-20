@@ -101,3 +101,14 @@ check() { run python3 "${CHECK}" --root .; }
     [[ "$output" == *"no such test file: tests/test_gone.py"* ]] || return 1
     [[ "$output" != *"the guarded path is not there"* ]] || return 1
 }
+
+@test "a row whose test field is a dash may guard a path that is not here, a dash without a reason still is named" {
+    printf '%s\n' 'src/gone.py | - tried in another repository | Gone holds elsewhere.' >> tests/contracts.txt
+    check
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    [[ "$output" != *"the guarded path is not there"* ]] || return 1
+    printf '%s\n' 'src/gone2.py | - | Gone holds.' >> tests/contracts.txt
+    check
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"a row without a test says why"* ]] || return 1
+}
