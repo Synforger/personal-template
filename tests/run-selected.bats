@@ -135,6 +135,27 @@ selected() {
     [ "$status" -eq 0 ]
 }
 
+@test "the bats runner on a selection with no bats file stops with exit 2 and says to write the repository's own command" {
+    git checkout -q develop
+    printf '%s\n' 'py/contracts.txt | py | py/tests/test_*.py' >> .tooling/repo/test-areas.txt
+    mkdir -p py/tests
+    printf '# table\n' > py/contracts.txt
+    echo 'def test_a(): pass' > py/tests/test_a.py
+    echo 'w = 1' > py/main.py
+    commit_all "a pytest area"
+    git push -q origin develop
+    set_run_command "python3 .tooling/runners/run_bats.py --limit 6 --selection -"
+    echo 'w = 2' > py/main.py
+    selected
+    [ "$status" -eq 2 ] || { echo "$output"; false; }
+    [[ "$output" == *"test-run-command: runs the bats runner, but none of the 1 selected tests is a .bats file (first: py/tests/test_a.py)"* ]] || { echo "$output"; false; }
+    [[ "$output" == *"xargs python3 -m pytest"* ]]
+    git stash -q -u
+    echo 'x = 2' > app/main.py
+    selected --dry-run
+    [ "$status" -eq 0 ]
+}
+
 @test "a declaration this cannot read stops with exit 2 and names its line" {
     printf 'nonsense\n' >> .tooling/repo/test-select.txt
     selected
